@@ -48,8 +48,7 @@ interface ControlStripProps {
 }
 
 const PRESET_META: Record<number, string | undefined> = {
-  10: 'Discord Free',
-  20: 'Default',
+  20: 'Discord Free',
 };
 
 const PROFILE_ORDER: CompressionProfile[] = ['discord', 'quality', 'gpu'];
@@ -87,7 +86,7 @@ export function ControlStrip({
 
   const commitCustomMB = (raw: string) => {
     const parsed = Number.parseFloat(raw);
-    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 500) {
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) {
       const rounded = Math.round(parsed * 10) / 10;
       onChangeTargetMB(rounded);
       setCustomDraft(String(rounded));
@@ -229,11 +228,11 @@ export function ControlStrip({
                 ref={customInputRef}
                 type="number"
                 min={1}
-                max={500}
+                max={1000}
                 step={1}
                 disabled={locked}
                 className="cbg-custom-input"
-                aria-label="Custom target size in MB (1 to 500)"
+                aria-label="Custom target size in MB (1 to 1000)"
                 value={customDraft}
                 onChange={(e) => setCustomDraft(e.target.value)}
                 onBlur={() => commitCustomMB(customDraft)}

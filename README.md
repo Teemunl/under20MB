@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Strict Target-Size Guarantee:** Defaults to `< 20,000,000` bytes with 1-click presets (**10 MB** Discord Free, **20 MB** Default, **25 MB**, **50 MB**, and **Custom** `1–500 MB`). Uses safety margins (`0.965` CPU / `0.94` GPU), container overhead accounting, and up to 4 automatic overshoot-retry passes — never reports success unless `outputBytes < targetBytes`.
+- **Strict Target-Size Guarantee:** Defaults to `< 20,000,000` bytes with 1-click presets (**10 MB**, **20 MB** Discord Free (Default), **25 MB**, **50 MB**, and **Custom** `1–1000 MB`). Uses safety margins (`0.965` CPU / `0.94` GPU), container overhead accounting, and up to 4 automatic overshoot-retry passes — never reports success unless `outputBytes < targetBytes`.
 - **Three Smart Video Profiles:**
   - **Discord Embed** *(default)* — 2-pass `libx264` (`yuv420p`) + `aac` MP4 with `-movflags +faststart` for universal inline playback across Windows, macOS, Linux, iOS, Android, and Web.
   - **Max Quality** — 2-pass 10-bit `libsvtav1` (`yuv420p10le`, `fast-decode=1`) + `libopus` MP4 for maximum detail per byte on longer clips (with optional strict Apple/iOS AAC compatibility toggle and `libx265` / `libvpx-vp9` overrides).
@@ -100,7 +100,7 @@ Build once with `npm run build`, then run via `npm run cli -- ...` (or `node dis
 # Default: compress strictly under 20 MB for universal Discord inline playback
 npm run cli -- clip.mp4
 
-# Discord Free 10 MB limit
+# Compact 10 MB target
 npm run cli -- clip.mp4 --target 10 --mode discord
 
 # Fastest verified GPU encoder (NVENC / AMF / QSV / VideoToolbox / VA-API)
