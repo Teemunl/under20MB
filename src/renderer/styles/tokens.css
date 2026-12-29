@@ -1,0 +1,401 @@
+/* ==========================================================================
+   under20MB v1.0 — Material 3 Expressive (M3E) Design Tokens
+   4 Seed Palettes (blurple, teal, terracotta, sage) × Light & Dark
+   WCAG 2.1 AA verified pairs, expressive shape scale & spring physics
+   ========================================================================== */
+
+:root {
+  /* Typography Families */
+  --md-sys-typescale-font-brand: 'Plus Jakarta Sans', 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --md-sys-typescale-font-plain: 'Plus Jakarta Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --md-sys-typescale-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', ui-monospace, monospace;
+
+  /* Expressive Corner Radius Scale */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-large-increased: 20px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-extra-large-increased: 32px;
+  --md-sys-shape-corner-extra-extra-large: 48px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* Connected Button Group Geometry */
+  --m3e-cbg-gap: 2px;
+  --m3e-cbg-outer-radius: 9999px;
+  --m3e-cbg-inner-radius: 8px;
+  --m3e-cbg-selected-radius: 9999px;
+  --m3e-cbg-pressed-radius: 6px;
+
+  /* State Layer Opacities */
+  --md-sys-state-hover-opacity: 0.08;
+  --md-sys-state-focus-opacity: 0.10;
+  --md-sys-state-pressed-opacity: 0.10;
+  --md-sys-state-dragged-opacity: 0.16;
+  --md-sys-state-disabled-container-opacity: 0.12;
+  --md-sys-state-disabled-content-opacity: 0.38;
+
+  /* Spatial Springs (transform, size, border-radius — expressive bounce) */
+  --m3e-motion-spatial-fast-duration: 350ms;
+  --m3e-motion-spatial-fast-easing: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --m3e-motion-spatial-fast-linear: linear(0, 0.06, 0.24, 0.52, 0.81, 1.03, 1.11, 1.08, 1.02, 0.99, 0.995, 1);
+
+  --m3e-motion-spatial-default-duration: 475ms;
+  --m3e-motion-spatial-default-easing: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --m3e-motion-spatial-default-linear: linear(0, 0.04, 0.16, 0.36, 0.58, 0.78, 0.93, 1.01, 1.02, 1.01, 1, 1);
+
+  --m3e-motion-spatial-slow-duration: 650ms;
+  --m3e-motion-spatial-slow-easing: cubic-bezier(0.2, 1.12, 0.32, 1);
+
+  /* Effects Springs (opacity, color, background, shadow — critically damped, zero overshoot) */
+  --m3e-motion-effects-fast-duration: 150ms;
+  --m3e-motion-effects-fast-easing: cubic-bezier(0.31, 0.94, 0.34, 1);
+
+  --m3e-motion-effects-default-duration: 230ms;
+  --m3e-motion-effects-default-easing: cubic-bezier(0.34, 0.88, 0.34, 1);
+
+  --m3e-motion-effects-slow-duration: 325ms;
+  --m3e-motion-effects-slow-easing: cubic-bezier(0.34, 0.82, 0.34, 1);
+
+  /* Active spring aliases (upgraded to linear() where supported) */
+  --m3e-spring-fast: var(--m3e-motion-spatial-fast-easing);
+  --m3e-spring-default: var(--m3e-motion-spatial-default-easing);
+
+  /* Swatch preview colors */
+  --swatch-blurple: #5865F2;
+  --swatch-teal: #00897B;
+  --swatch-terracotta: #C8553D;
+  --swatch-sage: #2E7D5B;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --m3e-spring-fast: var(--m3e-motion-spatial-fast-linear);
+    --m3e-spring-default: var(--m3e-motion-spatial-default-linear);
+  }
+}
+
+/* ==========================================================================
+   Shared Error & Semantic Status Tokens (All Palettes)
+   ========================================================================== */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --md-sys-color-error: #BA1A1A;
+  --md-sys-color-on-error: #FFFFFF;
+  --md-sys-color-error-container: #FFDAD6;
+  --md-sys-color-on-error-container: #410002;
+
+  --app-color-success: #1B6E41;
+  --app-color-on-success: #FFFFFF;
+  --app-color-success-container: #B8F2CB;
+  --app-color-on-success-container: #002110;
+
+  --app-color-warning: #8A5300;
+  --app-color-on-warning: #FFFFFF;
+  --app-color-warning-container: #FFDEAD;
+  --app-color-on-warning-container: #2C1700;
+
+  --app-shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --app-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --app-scrim: rgba(15, 16, 22, 0.36);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --md-sys-color-error: #FFB4AB;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-error-container: #93000A;
+  --md-sys-color-on-error-container: #FFDAD6;
+
+  --app-color-success: #82D9A1;
+  --app-color-on-success: #00391D;
+  --app-color-success-container: #00522D;
+  --app-color-on-success-container: #B8F2CB;
+
+  --app-color-warning: #FFB95C;
+  --app-color-on-warning: #4A2800;
+  --app-color-warning-container: #693C00;
+  --app-color-on-warning-container: #FFDEAD;
+
+  --app-shadow-floating: 0 8px 24px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22);
+  --app-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.30);
+  --app-scrim: rgba(5, 6, 10, 0.56);
+}
+
+/* ==========================================================================
+   Seed Palette 1 — Blurple Indigo (Default, #5865F2 seed)
+   ========================================================================== */
+
+:root,
+[data-palette='blurple'][data-theme='light'] {
+  --md-sys-color-primary: #4752C4;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #E0E2FF;
+  --md-sys-color-on-primary-container: #0B136B;
+  --md-sys-color-secondary: #5A5D72;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #DFE1F9;
+  --md-sys-color-on-secondary-container: #171B2C;
+  --md-sys-color-tertiary: #77536D;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #FFD7F1;
+  --md-sys-color-on-tertiary-container: #2D1228;
+  --md-sys-color-surface: #FBF8FF;
+  --md-sys-color-surface-dim: #DBD9E4;
+  --md-sys-color-surface-bright: #FBF8FF;
+  --md-sys-color-surface-container-lowest: #FFFFFF;
+  --md-sys-color-surface-container-low: #F4F2FA;
+  --md-sys-color-surface-container: #EEECF5;
+  --md-sys-color-surface-container-high: #E8E6EF;
+  --md-sys-color-surface-container-highest: #E2E0E9;
+  --md-sys-color-on-surface: #1A1B22;
+  --md-sys-color-on-surface-variant: #464652;
+  --md-sys-color-outline: #767683;
+  --md-sys-color-outline-variant: #C6C5D4;
+  --md-sys-color-inverse-surface: #2F3038;
+  --md-sys-color-inverse-on-surface: #F2F0F9;
+  --md-sys-color-inverse-primary: #BEC2FF;
+}
+
+[data-palette='blurple'][data-theme='dark'] {
+  --md-sys-color-primary: #BEC2FF;
+  --md-sys-color-on-primary: #19248E;
+  --md-sys-color-primary-container: #303AA9;
+  --md-sys-color-on-primary-container: #E0E2FF;
+  --md-sys-color-secondary: #C3C5DD;
+  --md-sys-color-on-secondary: #2C2F42;
+  --md-sys-color-secondary-container: #424659;
+  --md-sys-color-on-secondary-container: #DFE1F9;
+  --md-sys-color-tertiary: #E6BAD7;
+  --md-sys-color-on-tertiary: #45263D;
+  --md-sys-color-tertiary-container: #5D3C55;
+  --md-sys-color-on-tertiary-container: #FFD7F1;
+  --md-sys-color-surface: #121319;
+  --md-sys-color-surface-dim: #121319;
+  --md-sys-color-surface-bright: #383941;
+  --md-sys-color-surface-container-lowest: #0D0E14;
+  --md-sys-color-surface-container-low: #1A1B22;
+  --md-sys-color-surface-container: #1E1F26;
+  --md-sys-color-surface-container-high: #292A31;
+  --md-sys-color-surface-container-highest: #34343C;
+  --md-sys-color-on-surface: #E4E2EC;
+  --md-sys-color-on-surface-variant: #C6C5D4;
+  --md-sys-color-outline: #90909E;
+  --md-sys-color-outline-variant: #464652;
+  --md-sys-color-inverse-surface: #E4E2EC;
+  --md-sys-color-inverse-on-surface: #2F3038;
+  --md-sys-color-inverse-primary: #4752C4;
+}
+
+/* ==========================================================================
+   Seed Palette 2 — Ocean Teal (#006A6A seed)
+   ========================================================================== */
+
+[data-palette='teal'][data-theme='light'] {
+  --md-sys-color-primary: #006A6A;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #9CF1F0;
+  --md-sys-color-on-primary-container: #002020;
+  --md-sys-color-secondary: #4A6363;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #CCE8E7;
+  --md-sys-color-on-secondary-container: #051F1F;
+  --md-sys-color-tertiary: #4B607C;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #D3E4FF;
+  --md-sys-color-on-tertiary-container: #041C35;
+  --md-sys-color-surface: #F4FBF9;
+  --md-sys-color-surface-dim: #D5DBDA;
+  --md-sys-color-surface-bright: #F4FBF9;
+  --md-sys-color-surface-container-lowest: #FFFFFF;
+  --md-sys-color-surface-container-low: #EFF5F4;
+  --md-sys-color-surface-container: #E9EFEE;
+  --md-sys-color-surface-container-high: #E3E9E8;
+  --md-sys-color-surface-container-highest: #DDE4E3;
+  --md-sys-color-on-surface: #161D1D;
+  --md-sys-color-on-surface-variant: #3F4948;
+  --md-sys-color-outline: #6F7979;
+  --md-sys-color-outline-variant: #BEC9C8;
+  --md-sys-color-inverse-surface: #2B3232;
+  --md-sys-color-inverse-on-surface: #ECF2F1;
+  --md-sys-color-inverse-primary: #80D5D4;
+}
+
+[data-palette='teal'][data-theme='dark'] {
+  --md-sys-color-primary: #80D5D4;
+  --md-sys-color-on-primary: #003737;
+  --md-sys-color-primary-container: #004F4F;
+  --md-sys-color-on-primary-container: #9CF1F0;
+  --md-sys-color-secondary: #B0CCCB;
+  --md-sys-color-on-secondary: #1B3534;
+  --md-sys-color-secondary-container: #324B4B;
+  --md-sys-color-on-secondary-container: #CCE8E7;
+  --md-sys-color-tertiary: #B3C8E8;
+  --md-sys-color-on-tertiary: #1C314B;
+  --md-sys-color-tertiary-container: #334863;
+  --md-sys-color-on-tertiary-container: #D3E4FF;
+  --md-sys-color-surface: #0E1514;
+  --md-sys-color-surface-dim: #0E1514;
+  --md-sys-color-surface-bright: #343A3A;
+  --md-sys-color-surface-container-lowest: #090F0F;
+  --md-sys-color-surface-container-low: #161D1D;
+  --md-sys-color-surface-container: #1A2121;
+  --md-sys-color-surface-container-high: #252B2B;
+  --md-sys-color-surface-container-highest: #2F3636;
+  --md-sys-color-on-surface: #DDE4E3;
+  --md-sys-color-on-surface-variant: #BEC9C8;
+  --md-sys-color-outline: #889392;
+  --md-sys-color-outline-variant: #3F4948;
+  --md-sys-color-inverse-surface: #DDE4E3;
+  --md-sys-color-inverse-on-surface: #2B3232;
+  --md-sys-color-inverse-primary: #006A6A;
+}
+
+/* ==========================================================================
+   Seed Palette 3 — Terracotta Coral (#B84A39 seed)
+   ========================================================================== */
+
+[data-palette='terracotta'][data-theme='light'] {
+  --md-sys-color-primary: #9C4132;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #FFDAD4;
+  --md-sys-color-on-primary-container: #3F0B04;
+  --md-sys-color-secondary: #775751;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #FFDAD4;
+  --md-sys-color-on-secondary-container: #2C1511;
+  --md-sys-color-tertiary: #6E5C2E;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #F9E0A6;
+  --md-sys-color-on-tertiary-container: #241A00;
+  --md-sys-color-surface: #FFF8F6;
+  --md-sys-color-surface-dim: #E8D6D3;
+  --md-sys-color-surface-bright: #FFF8F6;
+  --md-sys-color-surface-container-lowest: #FFFFFF;
+  --md-sys-color-surface-container-low: #FFF0EE;
+  --md-sys-color-surface-container: #FCEAE6;
+  --md-sys-color-surface-container-high: #F6E4E0;
+  --md-sys-color-surface-container-highest: #F0DEDB;
+  --md-sys-color-on-surface: #231918;
+  --md-sys-color-on-surface-variant: #534340;
+  --md-sys-color-outline: #857370;
+  --md-sys-color-outline-variant: #D8C2BE;
+  --md-sys-color-inverse-surface: #392E2C;
+  --md-sys-color-inverse-on-surface: #FFEDE9;
+  --md-sys-color-inverse-primary: #FFB4A6;
+}
+
+[data-palette='terracotta'][data-theme='dark'] {
+  --md-sys-color-primary: #FFB4A6;
+  --md-sys-color-on-primary: #5F150A;
+  --md-sys-color-primary-container: #7D2B1D;
+  --md-sys-color-on-primary-container: #FFDAD4;
+  --md-sys-color-secondary: #E7BDB6;
+  --md-sys-color-on-secondary: #442A25;
+  --md-sys-color-secondary-container: #5D3F3A;
+  --md-sys-color-on-secondary-container: #FFDAD4;
+  --md-sys-color-tertiary: #DCC48C;
+  --md-sys-color-on-tertiary: #3D2F04;
+  --md-sys-color-tertiary-container: #554519;
+  --md-sys-color-on-tertiary-container: #F9E0A6;
+  --md-sys-color-surface: #1A1110;
+  --md-sys-color-surface-dim: #1A1110;
+  --md-sys-color-surface-bright: #423735;
+  --md-sys-color-surface-container-lowest: #140C0B;
+  --md-sys-color-surface-container-low: #231918;
+  --md-sys-color-surface-container: #271D1C;
+  --md-sys-color-surface-container-high: #322826;
+  --md-sys-color-surface-container-highest: #3D3230;
+  --md-sys-color-on-surface: #F0DEDB;
+  --md-sys-color-on-surface-variant: #D8C2BE;
+  --md-sys-color-outline: #A08C89;
+  --md-sys-color-outline-variant: #534340;
+  --md-sys-color-inverse-surface: #F0DEDB;
+  --md-sys-color-inverse-on-surface: #392E2C;
+  --md-sys-color-inverse-primary: #9C4132;
+}
+
+/* ==========================================================================
+   Seed Palette 4 — Sage Emerald (#2A6F4E seed)
+   ========================================================================== */
+
+[data-palette='sage'][data-theme='light'] {
+  --md-sys-color-primary: #246B4B;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #ABF2CA;
+  --md-sys-color-on-primary-container: #002113;
+  --md-sys-color-secondary: #4D6357;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #D0E8D8;
+  --md-sys-color-on-secondary-container: #0B1F16;
+  --md-sys-color-tertiary: #3D6472;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #C1E9FA;
+  --md-sys-color-on-tertiary-container: #001F29;
+  --md-sys-color-surface: #F5FBF5;
+  --md-sys-color-surface-dim: #D6DBD6;
+  --md-sys-color-surface-bright: #F5FBF5;
+  --md-sys-color-surface-container-lowest: #FFFFFF;
+  --md-sys-color-surface-container-low: #EFF5EF;
+  --md-sys-color-surface-container: #E9EFE9;
+  --md-sys-color-surface-container-high: #E4EAE4;
+  --md-sys-color-surface-container-highest: #DEE4DE;
+  --md-sys-color-on-surface: #171D19;
+  --md-sys-color-on-surface-variant: #404943;
+  --md-sys-color-outline: #707973;
+  --md-sys-color-outline-variant: #C0C9C1;
+  --md-sys-color-inverse-surface: #2C322E;
+  --md-sys-color-inverse-on-surface: #EDF2EC;
+  --md-sys-color-inverse-primary: #8FD5AF;
+}
+
+[data-palette='sage'][data-theme='dark'] {
+  --md-sys-color-primary: #8FD5AF;
+  --md-sys-color-on-primary: #003823;
+  --md-sys-color-primary-container: #015235;
+  --md-sys-color-on-primary-container: #ABF2CA;
+  --md-sys-color-secondary: #B4CCBD;
+  --md-sys-color-on-secondary: #20352A;
+  --md-sys-color-secondary-container: #364B40;
+  --md-sys-color-on-secondary-container: #D0E8D8;
+  --md-sys-color-tertiary: #A5CDDD;
+  --md-sys-color-on-tertiary: #073543;
+  --md-sys-color-tertiary-container: #244C5A;
+  --md-sys-color-on-tertiary-container: #C1E9FA;
+  --md-sys-color-surface: #0F1512;
+  --md-sys-color-surface-dim: #0F1512;
+  --md-sys-color-surface-bright: #353B37;
+  --md-sys-color-surface-container-lowest: #0A0F0C;
+  --md-sys-color-surface-container-low: #171D19;
+  --md-sys-color-surface-container: #1B211D;
+  --md-sys-color-surface-container-high: #252B27;
+  --md-sys-color-surface-container-highest: #303632;
+  --md-sys-color-on-surface: #DEE4DE;
+  --md-sys-color-on-surface-variant: #C0C9C1;
+  --md-sys-color-outline: #8A938C;
+  --md-sys-color-outline-variant: #404943;
+  --md-sys-color-inverse-surface: #DEE4DE;
+  --md-sys-color-inverse-on-surface: #2C322E;
+  --md-sys-color-inverse-primary: #246B4B;
+}
+
+/* ==========================================================================
+   Reduced Motion Override
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --m3e-motion-spatial-fast-duration: 0ms;
+    --m3e-motion-spatial-default-duration: 0ms;
+    --m3e-motion-spatial-slow-duration: 0ms;
+    --m3e-motion-effects-fast-duration: 100ms;
+    --m3e-motion-effects-default-duration: 100ms;
+    --m3e-motion-effects-slow-duration: 100ms;
+  }
+}

@@ -7,6 +7,8 @@ import '@fontsource/plus-jakarta-sans/700.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/jetbrains-mono/700.css';
+import './styles/tokens.css';
+import './styles/global.css';
 import { App } from './App';
 
 const rootEl = document.getElementById('root');
