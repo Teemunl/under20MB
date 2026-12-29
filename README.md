@@ -36,6 +36,13 @@
 
 ---
 
+## Releases
+
+- **`v2.0.0` — Rust / Tauri v2 Release** *(current, recommended)*: Native 9 MB Rust shell + Edge WebView2 + bundled FFmpeg, ~55 MB Windows `.msi` installer (`main` branch / `v2.0.0` tag).
+- **`v1.0.0` — Legacy Electron Release**: Original Electron + Node + FFmpeg implementation (`release/v1.0-electron` branch / `v1.0.0` tag).
+
+---
+
 ## Binary & Installer Footprint
 
 Migrating from Electron to **Tauri v2 + Rust** drastically cuts shipped binary size while keeping FFmpeg & ffprobe bundled in the Windows `.msi` installer:
@@ -44,7 +51,7 @@ Migrating from Electron to **Tauri v2 + Rust** drastically cuts shipped binary s
 | :--- | ---: | :--- |
 | `under20mb.exe` (Tauri v2 desktop binary) | **9.03 MB** (8.61 MiB / 9,026,048 B) | **95.5% smaller (22.3× reduction)** vs previous 201.2 MB Electron `.exe` |
 | `under20mb-cli.exe` (standalone Rust CLI) | **1.37 MB** (1.31 MiB / 1,374,208 B) | Native single-file executable |
-| `under20MB_1.0.0_x64_en-US.msi` (Windows installer) | **55.48 MB** (52.91 MiB / 55,476,224 B) | Self-contained; bundles `ffmpeg.exe` (82.80 MB) + `ffprobe.exe` (63.06 MB) |
+| `under20MB_2.0.0_x64_en-US.msi` (Windows installer) | **55.48 MB** (52.91 MiB / 55,476,224 B) | Self-contained; bundles `ffmpeg.exe` (82.80 MB) + `ffprobe.exe` (63.06 MB) |
 
 If a newer system FFmpeg/ffprobe is installed on `PATH`, `under20MB` automatically prefers it and falls back to the bundled sidecars otherwise.
 
@@ -105,7 +112,7 @@ Builds the production Vite renderer (`dist/`) and release Rust binaries (`src-ta
 
 ### Windows `.msi` Installer
 
-Build a self-contained Windows installer (`src-tauri/target/release/bundle/msi/under20MB_1.0.0_x64_en-US.msi`) with `ffmpeg.exe` and `ffprobe.exe` staged and bundled automatically:
+Build a self-contained Windows installer (`src-tauri/target/release/bundle/msi/under20MB_2.0.0_x64_en-US.msi`) with `ffmpeg.exe` and `ffprobe.exe` staged and bundled automatically:
 
 ```bash
 npm run dist:msi

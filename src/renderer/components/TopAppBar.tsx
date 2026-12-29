@@ -82,7 +82,7 @@ export function TopAppBar({
             </svg>
           </div>
           <h1 className="brand-title">under20MB</h1>
-          <span className="version-chip">v1.0</span>
+          <span className="version-chip">v2.0</span>
         </div>
 
         <div className="app-bar-spacer" />

@@ -1,6 +1,6 @@
 {
   "name": "under20mb",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Fast, smart video, image, audio, and file compressor targeting Discord upload limits (< 20 MB).",
   "author": "Teemunl",
   "license": "MIT",
