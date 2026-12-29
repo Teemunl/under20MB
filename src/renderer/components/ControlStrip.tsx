@@ -28,7 +28,7 @@ import {
   getEncoderDisplayName,
   getVendorBadge,
 } from '../utils/format';
-import { isElectronRuntime } from '../api';
+import { isDesktopRuntime } from '../api';
 
 interface ControlStripProps {
   targetMB: number;
@@ -593,7 +593,7 @@ export function ControlStrip({
                   Output Folder
                 </label>
                 <div className="output-dir-row">
-                  {isElectronRuntime() ? (
+                  {isDesktopRuntime() ? (
                     <>
                       <div
                         className="output-dir-pill"

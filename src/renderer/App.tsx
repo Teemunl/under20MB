@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import { Upload } from 'lucide-react';
 import {
   DEFAULT_ADVANCED_OPTIONS,
@@ -13,7 +15,7 @@ import {
   type QueueJob,
   type ThemeMode,
 } from '../shared/types';
-import { api, extractDroppedPaths } from './api';
+import { api, isDesktopRuntime } from './api';
 import {
   deriveBatchState,
   formatBytesCompact,
@@ -64,6 +66,7 @@ export function App(): React.ReactElement {
   const dragDepthRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
   const prevRunningRef = useRef<boolean>(false);
+  const enqueuePathsRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
 
   const systemDark = useSystemPrefersDark();
   const resolvedTheme: 'light' | 'dark' =
@@ -220,6 +223,8 @@ export function App(): React.ReactElement {
     [currentCompressionOptions, showToast],
   );
 
+  enqueuePathsRef.current = enqueuePaths;
+
   const handleBrowseFiles = useCallback(async () => {
     try {
       const paths = await api.pickFiles();
@@ -234,8 +239,14 @@ export function App(): React.ReactElement {
 
   const handleDropFiles = useCallback(
     async (fileList: FileList) => {
+      if (!isDesktopRuntime()) {
+        showToast('Browser preview mode — launch the desktop app to compress local files.');
+        return;
+      }
       try {
-        const paths = await extractDroppedPaths(fileList);
+        const paths = Array.from(fileList)
+          .map((file) => (file as File & { path?: string }).path)
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
         if (paths.length > 0) {
           await enqueuePaths(paths);
         } else {
@@ -435,8 +446,50 @@ export function App(): React.ReactElement {
     showToast('Advanced settings reset to defaults.');
   }, [persistSettings, showToast]);
 
-  // Global window drag-and-drop overlay
+  // Global window drag-and-drop overlay: native Tauri v2 webview events in desktop mode,
+  // with HTML5 drag-and-drop fallback for browser preview mode.
   useEffect(() => {
+    if (isDesktopRuntime()) {
+      let disposed = false;
+      let unlistenFn: UnlistenFn | null = null;
+
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (disposed) return;
+          const payload = event.payload;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            setWindowDragActive(true);
+          } else if (payload.type === 'leave') {
+            setWindowDragActive(false);
+          } else if (payload.type === 'drop') {
+            setWindowDragActive(false);
+            if (payload.paths.length > 0) {
+              void enqueuePathsRef.current(payload.paths);
+            }
+          }
+        })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlistenFn = unlisten;
+          }
+        })
+        .catch(() => {
+          // ignore if webview drag-drop setup fails
+        });
+
+      return () => {
+        disposed = true;
+        setWindowDragActive(false);
+        if (unlistenFn) {
+          const fn = unlistenFn;
+          unlistenFn = null;
+          fn();
+        }
+      };
+    }
+
     const hasFiles = (e: DragEvent) =>
       Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files'));
 

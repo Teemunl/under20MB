@@ -289,25 +289,29 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   advancedOptions: { ...DEFAULT_ADVANCED_OPTIONS },
 };
 
+/**
+ * Tauri v2 command names and backend-to-frontend event names.
+ * Must stay 1:1 with `src-tauri/src/lib.rs` and `src-tauri/src/types.rs`.
+ */
 export const IPC_CHANNELS = {
-  GET_CAPABILITIES: 'under20mb:get-capabilities',
-  REDETECT_HARDWARE: 'under20mb:redetect-hardware',
-  PICK_FILES: 'under20mb:pick-files',
-  PICK_OUTPUT_DIR: 'under20mb:pick-output-dir',
-  INSPECT_FILES: 'under20mb:inspect-files',
-  ENQUEUE_FILES: 'under20mb:enqueue-files',
-  GET_JOBS: 'under20mb:get-jobs',
-  START_COMPRESSION: 'under20mb:start-compression',
-  CANCEL_ALL: 'under20mb:cancel-all',
-  CANCEL_JOB: 'under20mb:cancel-job',
-  RETRY_JOB: 'under20mb:retry-job',
-  REMOVE_JOB: 'under20mb:remove-job',
-  CLEAR_DONE: 'under20mb:clear-done',
-  OPEN_FILE: 'under20mb:open-file',
-  REVEAL_IN_FOLDER: 'under20mb:reveal-in-folder',
-  OPEN_FOLDER: 'under20mb:open-folder',
-  GET_SETTINGS: 'under20mb:get-settings',
-  SAVE_SETTINGS: 'under20mb:save-settings',
+  GET_CAPABILITIES: 'get_capabilities',
+  REDETECT_HARDWARE: 'redetect_hardware',
+  PICK_FILES: 'pick_files',
+  PICK_OUTPUT_DIR: 'pick_output_dir',
+  INSPECT_FILES: 'inspect_files',
+  ENQUEUE_FILES: 'enqueue_files',
+  GET_JOBS: 'get_jobs',
+  START_COMPRESSION: 'start_compression',
+  CANCEL_ALL: 'cancel_all',
+  CANCEL_JOB: 'cancel_job',
+  RETRY_JOB: 'retry_job',
+  REMOVE_JOB: 'remove_job',
+  CLEAR_DONE: 'clear_done',
+  OPEN_FILE: 'open_file',
+  REVEAL_IN_FOLDER: 'reveal_in_folder',
+  OPEN_FOLDER: 'open_folder',
+  GET_SETTINGS: 'get_settings',
+  SAVE_SETTINGS: 'save_settings',
   EVENT_JOB_UPDATE: 'under20mb:event:job-update',
   EVENT_PROGRESS: 'under20mb:event:progress',
   EVENT_BATCH_STATE: 'under20mb:event:batch-state',
@@ -388,10 +392,4 @@ export function createEmptyHardwareCapabilities(): HardwareCapabilities {
     availableHwCodecs: [],
     hasHardwareEncoding: false,
   };
-}
-
-declare global {
-  interface Window {
-    under20mb?: Under20MBApi;
-  }
 }

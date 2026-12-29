@@ -1,6 +1,9 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   createEmptyHardwareCapabilities,
   DEFAULT_APP_SETTINGS,
+  IPC_CHANNELS,
   type AppSettings,
   type BatchState,
   type CompressionOptions,
@@ -13,35 +16,8 @@ import {
 
 const SETTINGS_STORAGE_KEY = 'under20mb.settings.v1';
 
-export function isElectronRuntime(): boolean {
-  return typeof window !== 'undefined' && typeof window.under20mb !== 'undefined';
-}
-
-export function getJobDownloadUrl(jobId: string): string {
-  return `/api/jobs/${encodeURIComponent(jobId)}/download`;
-}
-
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    let message = `HTTP ${res.status} (${url})`;
-    try {
-      const data = (await res.json()) as { error?: string };
-      if (data?.error) message = data.error;
-    } catch {
-      // ignore non-json error body
-    }
-    throw new Error(message);
-  }
-  const text = await res.text();
-  if (!text) return undefined as T;
-  return JSON.parse(text) as T;
+export function isDesktopRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
 function loadLocalSettings(): AppSettings {
@@ -78,268 +54,90 @@ function saveLocalSettings(settings: AppSettings): void {
   }
 }
 
-export async function uploadBrowserFiles(files: File[]): Promise<string[]> {
-  const uploadedPaths: string[] = [];
-  for (const file of files) {
-    const buffer = await file.arrayBuffer();
-    const res = await fetch(`/api/files/upload?name=${encodeURIComponent(file.name)}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-      },
-      body: buffer,
-    });
-    if (!res.ok) {
-      let msg = `Upload failed for ${file.name} (HTTP ${res.status})`;
-      try {
-        const errBody = (await res.json()) as { error?: string };
-        if (errBody?.error) msg = errBody.error;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
+function subscribeTauriEvent<T>(eventName: string, cb: (payload: T) => void): () => void {
+  let disposed = false;
+  let unlistenFn: UnlistenFn | null = null;
+
+  void listen<T>(eventName, (event) => {
+    if (!disposed) {
+      cb(event.payload);
     }
-    const data = (await res.json()) as { path?: string; filePath?: string; paths?: string[] };
-    if (typeof data.path === 'string' && data.path) {
-      uploadedPaths.push(data.path);
-    } else if (typeof data.filePath === 'string' && data.filePath) {
-      uploadedPaths.push(data.filePath);
-    } else if (Array.isArray(data.paths)) {
-      uploadedPaths.push(...data.paths.filter((p): p is string => typeof p === 'string' && p.length > 0));
-    }
-  }
-  return uploadedPaths;
-}
-
-export async function extractDroppedPaths(fileList: FileList | File[]): Promise<string[]> {
-  const files = Array.from(fileList);
-  if (files.length === 0) return [];
-
-  const nativePaths: string[] = [];
-  const browserFiles: File[] = [];
-
-  for (const file of files) {
-    const maybePath = (file as File & { path?: string }).path;
-    if (typeof maybePath === 'string' && maybePath.trim().length > 0) {
-      nativePaths.push(maybePath);
-    } else {
-      browserFiles.push(file);
-    }
-  }
-
-  if (browserFiles.length > 0) {
-    const uploaded = await uploadBrowserFiles(browserFiles);
-    nativePaths.push(...uploaded);
-  }
-
-  return nativePaths;
-}
-
-function pickFilesViaBrowserInput(): Promise<string[]> {
-  return new Promise((resolve, reject) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.multiple = true;
-    input.style.display = 'none';
-    document.body.appendChild(input);
-
-    let settled = false;
-    const cleanup = () => {
-      if (input.parentNode) {
-        input.parentNode.removeChild(input);
+  })
+    .then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        unlistenFn = unlisten;
       }
-    };
-
-    input.addEventListener('change', () => {
-      if (settled) return;
-      settled = true;
-      const selected = input.files ? Array.from(input.files) : [];
-      cleanup();
-      if (selected.length === 0) {
-        resolve([]);
-        return;
-      }
-      uploadBrowserFiles(selected).then(resolve, reject);
+    })
+    .catch(() => {
+      // ignore if listener setup fails outside active Tauri webview
     });
 
-    input.addEventListener('cancel', () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve([]);
-    });
-
-    input.click();
-  });
-}
-
-type SseChannel = 'job-update' | 'progress' | 'batch-state' | 'capabilities';
-
-class SseEventHub {
-  private source: EventSource | null = null;
-  private listeners: Record<SseChannel, Set<(payload: unknown) => void>> = {
-    'job-update': new Set(),
-    progress: new Set(),
-    'batch-state': new Set(),
-    capabilities: new Set(),
+  return () => {
+    disposed = true;
+    if (unlistenFn) {
+      const fn = unlistenFn;
+      unlistenFn = null;
+      fn();
+    }
   };
-
-  private totalListeners(): number {
-    return (
-      this.listeners['job-update'].size +
-      this.listeners.progress.size +
-      this.listeners['batch-state'].size +
-      this.listeners.capabilities.size
-    );
-  }
-
-  private ensureConnected(): void {
-    if (this.source || typeof EventSource === 'undefined') return;
-    const es = new EventSource('/api/events');
-    const channels: SseChannel[] = ['job-update', 'progress', 'batch-state', 'capabilities'];
-    for (const channel of channels) {
-      es.addEventListener(channel, (evt) => {
-        const messageEvent = evt as MessageEvent<string>;
-        if (!messageEvent.data) return;
-        try {
-          const parsed: unknown = JSON.parse(messageEvent.data);
-          for (const cb of this.listeners[channel]) {
-            cb(parsed);
-          }
-        } catch {
-          // ignore malformed SSE payloads
-        }
-      });
-    }
-    this.source = es;
-  }
-
-  private maybeDisconnect(): void {
-    if (this.totalListeners() === 0 && this.source) {
-      this.source.close();
-      this.source = null;
-    }
-  }
-
-  subscribe<T>(channel: SseChannel, cb: (payload: T) => void): () => void {
-    const wrapped = cb as (payload: unknown) => void;
-    this.listeners[channel].add(wrapped);
-    this.ensureConnected();
-    return () => {
-      this.listeners[channel].delete(wrapped);
-      this.maybeDisconnect();
-    };
-  }
 }
 
-const sseHub = new SseEventHub();
+const tauriApi: Under20MBApi = {
+  getCapabilities: () => invoke<HardwareCapabilities>(IPC_CHANNELS.GET_CAPABILITIES),
+  redetectHardware: () => invoke<HardwareCapabilities>(IPC_CHANNELS.REDETECT_HARDWARE),
+  pickFiles: () => invoke<string[]>(IPC_CHANNELS.PICK_FILES),
+  pickOutputDir: () => invoke<string | null>(IPC_CHANNELS.PICK_OUTPUT_DIR),
+  inspectFiles: (paths: string[]) => invoke<MediaProbeInfo[]>(IPC_CHANNELS.INSPECT_FILES, { paths }),
+  enqueueFiles: (paths: string[], options?: Partial<CompressionOptions>) =>
+    invoke<QueueJob[]>(IPC_CHANNELS.ENQUEUE_FILES, { paths, options }),
+  getJobs: () => invoke<QueueJob[]>(IPC_CHANNELS.GET_JOBS),
+  startCompression: (jobIds?: string[], options?: Partial<CompressionOptions>) =>
+    invoke<void>(IPC_CHANNELS.START_COMPRESSION, { jobIds, options }),
+  cancelAll: () => invoke<void>(IPC_CHANNELS.CANCEL_ALL),
+  cancelJob: (id: string) => invoke<void>(IPC_CHANNELS.CANCEL_JOB, { id }),
+  retryJob: (id: string, overrides?: Partial<CompressionOptions>) =>
+    invoke<QueueJob | null>(IPC_CHANNELS.RETRY_JOB, { id, overrides }),
+  removeJob: (id: string) => invoke<void>(IPC_CHANNELS.REMOVE_JOB, { id }),
+  clearDone: () => invoke<void>(IPC_CHANNELS.CLEAR_DONE),
+  openFile: (filePath: string) => invoke<void>(IPC_CHANNELS.OPEN_FILE, { filePath }),
+  revealInFolder: (filePath: string) => invoke<void>(IPC_CHANNELS.REVEAL_IN_FOLDER, { filePath }),
+  openFolder: (folderPath: string) => invoke<void>(IPC_CHANNELS.OPEN_FOLDER, { folderPath }),
+  getSettings: () => invoke<AppSettings>(IPC_CHANNELS.GET_SETTINGS),
+  saveSettings: (settings: Partial<AppSettings>) =>
+    invoke<AppSettings>(IPC_CHANNELS.SAVE_SETTINGS, { settings }),
+  onJobUpdate: (cb: (job: QueueJob) => void) =>
+    subscribeTauriEvent<QueueJob>(IPC_CHANNELS.EVENT_JOB_UPDATE, cb),
+  onProgress: (cb: (event: ProgressEvent) => void) =>
+    subscribeTauriEvent<ProgressEvent>(IPC_CHANNELS.EVENT_PROGRESS, cb),
+  onBatchState: (cb: (state: BatchState) => void) =>
+    subscribeTauriEvent<BatchState>(IPC_CHANNELS.EVENT_BATCH_STATE, cb),
+  onCapabilities: (cb: (caps: HardwareCapabilities) => void) =>
+    subscribeTauriEvent<HardwareCapabilities>(IPC_CHANNELS.EVENT_CAPABILITIES, cb),
+};
 
-const httpApi: Under20MBApi = {
-  async getCapabilities(): Promise<HardwareCapabilities> {
-    try {
-      return await fetchJson<HardwareCapabilities>('/api/capabilities');
-    } catch {
-      return createEmptyHardwareCapabilities();
-    }
-  },
+const noopUnlisten = (): void => {};
 
-  async redetectHardware(): Promise<HardwareCapabilities> {
-    return fetchJson<HardwareCapabilities>('/api/capabilities/redetect', { method: 'POST' });
-  },
-
-  async pickFiles(): Promise<string[]> {
-    return pickFilesViaBrowserInput();
-  },
-
-  async pickOutputDir(): Promise<string | null> {
-    // Standard browser security does not expose OS folder paths directly.
-    return null;
-  },
-
-  async inspectFiles(paths: string[]): Promise<MediaProbeInfo[]> {
-    return fetchJson<MediaProbeInfo[]>('/api/files/inspect', {
-      method: 'POST',
-      body: JSON.stringify({ paths }),
-    });
-  },
-
-  async enqueueFiles(paths: string[], options?: Partial<CompressionOptions>): Promise<QueueJob[]> {
-    return fetchJson<QueueJob[]>('/api/jobs/enqueue', {
-      method: 'POST',
-      body: JSON.stringify({ paths, options }),
-    });
-  },
-
-  async getJobs(): Promise<QueueJob[]> {
-    try {
-      return await fetchJson<QueueJob[]>('/api/jobs');
-    } catch {
-      return [];
-    }
-  },
-
-  async startCompression(jobIds?: string[], options?: Partial<CompressionOptions>): Promise<void> {
-    await fetchJson<void>('/api/jobs/start', {
-      method: 'POST',
-      body: JSON.stringify({ jobIds, options }),
-    });
-  },
-
-  async cancelAll(): Promise<void> {
-    await fetchJson<void>('/api/jobs/cancel', { method: 'POST' });
-  },
-
-  async cancelJob(id: string): Promise<void> {
-    await fetchJson<void>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-  },
-
-  async retryJob(id: string, overrides?: Partial<CompressionOptions>): Promise<QueueJob | null> {
-    return fetchJson<QueueJob | null>(`/api/jobs/${encodeURIComponent(id)}/retry`, {
-      method: 'POST',
-      body: JSON.stringify({ overrides }),
-    });
-  },
-
-  async removeJob(id: string): Promise<void> {
-    await fetchJson<void>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  },
-
-  async clearDone(): Promise<void> {
-    await fetchJson<void>('/api/jobs/clear-done', { method: 'POST' });
-  },
-
-  async openFile(filePath: string): Promise<void> {
-    await fetchJson<void>('/api/files/open', {
-      method: 'POST',
-      body: JSON.stringify({ filePath }),
-    });
-  },
-
-  async revealInFolder(filePath: string): Promise<void> {
-    await fetchJson<void>('/api/files/reveal', {
-      method: 'POST',
-      body: JSON.stringify({ filePath }),
-    });
-  },
-
-  async openFolder(folderPath: string): Promise<void> {
-    await fetchJson<void>('/api/files/open-folder', {
-      method: 'POST',
-      body: JSON.stringify({ folderPath }),
-    });
-  },
-
-  async getSettings(): Promise<AppSettings> {
-    try {
-      const serverSettings = await fetchJson<AppSettings>('/api/settings');
-      saveLocalSettings(serverSettings);
-      return serverSettings;
-    } catch {
-      return loadLocalSettings();
-    }
-  },
-
-  async saveSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+const previewApi: Under20MBApi = {
+  getCapabilities: async () => createEmptyHardwareCapabilities(),
+  redetectHardware: async () => createEmptyHardwareCapabilities(),
+  pickFiles: async () => [],
+  pickOutputDir: async () => null,
+  inspectFiles: async () => [],
+  enqueueFiles: async () => [],
+  getJobs: async () => [],
+  startCompression: async () => {},
+  cancelAll: async () => {},
+  cancelJob: async () => {},
+  retryJob: async () => null,
+  removeJob: async () => {},
+  clearDone: async () => {},
+  openFile: async () => {},
+  revealInFolder: async () => {},
+  openFolder: async () => {},
+  getSettings: async () => loadLocalSettings(),
+  saveSettings: async (patch: Partial<AppSettings>) => {
     const current = loadLocalSettings();
     const merged: AppSettings = {
       ...current,
@@ -350,55 +148,46 @@ const httpApi: Under20MBApi = {
       },
     };
     saveLocalSettings(merged);
-    try {
-      const saved = await fetchJson<AppSettings>('/api/settings', {
-        method: 'PUT',
-        body: JSON.stringify(patch),
-      });
-      saveLocalSettings(saved);
-      return saved;
-    } catch {
-      return merged;
-    }
+    return merged;
   },
-
-  onJobUpdate: (cb: (job: QueueJob) => void) => sseHub.subscribe<QueueJob>('job-update', cb),
-  onProgress: (cb: (event: ProgressEvent) => void) => sseHub.subscribe<ProgressEvent>('progress', cb),
-  onBatchState: (cb: (state: BatchState) => void) => sseHub.subscribe<BatchState>('batch-state', cb),
-  onCapabilities: (cb: (caps: HardwareCapabilities) => void) =>
-    sseHub.subscribe<HardwareCapabilities>('capabilities', cb),
+  onJobUpdate: () => noopUnlisten,
+  onProgress: () => noopUnlisten,
+  onBatchState: () => noopUnlisten,
+  onCapabilities: () => noopUnlisten,
 };
 
 export const api: Under20MBApi = {
-  getCapabilities: () => (isElectronRuntime() ? window.under20mb!.getCapabilities() : httpApi.getCapabilities()),
-  redetectHardware: () => (isElectronRuntime() ? window.under20mb!.redetectHardware() : httpApi.redetectHardware()),
-  pickFiles: () => (isElectronRuntime() ? window.under20mb!.pickFiles() : httpApi.pickFiles()),
-  pickOutputDir: () => (isElectronRuntime() ? window.under20mb!.pickOutputDir() : httpApi.pickOutputDir()),
+  getCapabilities: () => (isDesktopRuntime() ? tauriApi.getCapabilities() : previewApi.getCapabilities()),
+  redetectHardware: () =>
+    isDesktopRuntime() ? tauriApi.redetectHardware() : previewApi.redetectHardware(),
+  pickFiles: () => (isDesktopRuntime() ? tauriApi.pickFiles() : previewApi.pickFiles()),
+  pickOutputDir: () => (isDesktopRuntime() ? tauriApi.pickOutputDir() : previewApi.pickOutputDir()),
   inspectFiles: (paths) =>
-    isElectronRuntime() ? window.under20mb!.inspectFiles(paths) : httpApi.inspectFiles(paths),
+    isDesktopRuntime() ? tauriApi.inspectFiles(paths) : previewApi.inspectFiles(paths),
   enqueueFiles: (paths, options) =>
-    isElectronRuntime() ? window.under20mb!.enqueueFiles(paths, options) : httpApi.enqueueFiles(paths, options),
-  getJobs: () => (isElectronRuntime() ? window.under20mb!.getJobs() : httpApi.getJobs()),
+    isDesktopRuntime() ? tauriApi.enqueueFiles(paths, options) : previewApi.enqueueFiles(paths, options),
+  getJobs: () => (isDesktopRuntime() ? tauriApi.getJobs() : previewApi.getJobs()),
   startCompression: (jobIds, options) =>
-    isElectronRuntime()
-      ? window.under20mb!.startCompression(jobIds, options)
-      : httpApi.startCompression(jobIds, options),
-  cancelAll: () => (isElectronRuntime() ? window.under20mb!.cancelAll() : httpApi.cancelAll()),
-  cancelJob: (id) => (isElectronRuntime() ? window.under20mb!.cancelJob(id) : httpApi.cancelJob(id)),
+    isDesktopRuntime()
+      ? tauriApi.startCompression(jobIds, options)
+      : previewApi.startCompression(jobIds, options),
+  cancelAll: () => (isDesktopRuntime() ? tauriApi.cancelAll() : previewApi.cancelAll()),
+  cancelJob: (id) => (isDesktopRuntime() ? tauriApi.cancelJob(id) : previewApi.cancelJob(id)),
   retryJob: (id, overrides) =>
-    isElectronRuntime() ? window.under20mb!.retryJob(id, overrides) : httpApi.retryJob(id, overrides),
-  removeJob: (id) => (isElectronRuntime() ? window.under20mb!.removeJob(id) : httpApi.removeJob(id)),
-  clearDone: () => (isElectronRuntime() ? window.under20mb!.clearDone() : httpApi.clearDone()),
-  openFile: (filePath) => (isElectronRuntime() ? window.under20mb!.openFile(filePath) : httpApi.openFile(filePath)),
+    isDesktopRuntime() ? tauriApi.retryJob(id, overrides) : previewApi.retryJob(id, overrides),
+  removeJob: (id) => (isDesktopRuntime() ? tauriApi.removeJob(id) : previewApi.removeJob(id)),
+  clearDone: () => (isDesktopRuntime() ? tauriApi.clearDone() : previewApi.clearDone()),
+  openFile: (filePath) => (isDesktopRuntime() ? tauriApi.openFile(filePath) : previewApi.openFile(filePath)),
   revealInFolder: (filePath) =>
-    isElectronRuntime() ? window.under20mb!.revealInFolder(filePath) : httpApi.revealInFolder(filePath),
+    isDesktopRuntime() ? tauriApi.revealInFolder(filePath) : previewApi.revealInFolder(filePath),
   openFolder: (folderPath) =>
-    isElectronRuntime() ? window.under20mb!.openFolder(folderPath) : httpApi.openFolder(folderPath),
-  getSettings: () => (isElectronRuntime() ? window.under20mb!.getSettings() : httpApi.getSettings()),
+    isDesktopRuntime() ? tauriApi.openFolder(folderPath) : previewApi.openFolder(folderPath),
+  getSettings: () => (isDesktopRuntime() ? tauriApi.getSettings() : previewApi.getSettings()),
   saveSettings: (settings) =>
-    isElectronRuntime() ? window.under20mb!.saveSettings(settings) : httpApi.saveSettings(settings),
-  onJobUpdate: (cb) => (isElectronRuntime() ? window.under20mb!.onJobUpdate(cb) : httpApi.onJobUpdate(cb)),
-  onProgress: (cb) => (isElectronRuntime() ? window.under20mb!.onProgress(cb) : httpApi.onProgress(cb)),
-  onBatchState: (cb) => (isElectronRuntime() ? window.under20mb!.onBatchState(cb) : httpApi.onBatchState(cb)),
-  onCapabilities: (cb) => (isElectronRuntime() ? window.under20mb!.onCapabilities(cb) : httpApi.onCapabilities(cb)),
+    isDesktopRuntime() ? tauriApi.saveSettings(settings) : previewApi.saveSettings(settings),
+  onJobUpdate: (cb) => (isDesktopRuntime() ? tauriApi.onJobUpdate(cb) : previewApi.onJobUpdate(cb)),
+  onProgress: (cb) => (isDesktopRuntime() ? tauriApi.onProgress(cb) : previewApi.onProgress(cb)),
+  onBatchState: (cb) => (isDesktopRuntime() ? tauriApi.onBatchState(cb) : previewApi.onBatchState(cb)),
+  onCapabilities: (cb) =>
+    isDesktopRuntime() ? tauriApi.onCapabilities(cb) : previewApi.onCapabilities(cb),
 };

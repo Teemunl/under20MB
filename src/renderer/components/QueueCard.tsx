@@ -5,7 +5,6 @@ import {
   Archive,
   Check,
   ChevronDown,
-  Download,
   ExternalLink,
   File as FileIcon,
   FileAudio,
@@ -27,7 +26,7 @@ import {
   getFileExtension,
   isJobActiveStatus,
 } from '../utils/format';
-import { getJobDownloadUrl, isElectronRuntime } from '../api';
+import { isDesktopRuntime } from '../api';
 import { WavyProgressBar } from './WavyProgressBar';
 
 interface QueueCardProps {
@@ -81,7 +80,7 @@ export function QueueCard({
 
   const targetLabel = `${job.targetMB} MB`;
   const outputPath = job.outputPath;
-  const electron = isElectronRuntime();
+  const desktop = isDesktopRuntime();
 
   // Resolution / FPS / bitrate meta chips
   const metaPills: string[] = [];
@@ -290,29 +289,18 @@ export function QueueCard({
           ) : (
             <>
               {(job.status === 'completed' || job.status === 'skipped' || job.status === 'warning') &&
-                outputPath && (
+                outputPath &&
+                desktop && (
                   <>
-                    {electron ? (
-                      <button
-                        type="button"
-                        className="icon-btn is-tonal m3-state"
-                        onClick={() => onOpenFile(outputPath)}
-                        aria-label={`Open ${job.fileName}`}
-                        title="Open compressed file"
-                      >
-                        <ExternalLink size={16} />
-                      </button>
-                    ) : (
-                      <a
-                        className="icon-btn is-tonal m3-state"
-                        href={getJobDownloadUrl(job.id)}
-                        download
-                        aria-label={`Download ${job.fileName}`}
-                        title="Download compressed file"
-                      >
-                        <Download size={16} />
-                      </a>
-                    )}
+                    <button
+                      type="button"
+                      className="icon-btn is-tonal m3-state"
+                      onClick={() => onOpenFile(outputPath)}
+                      aria-label={`Open ${job.fileName}`}
+                      title="Open compressed file"
+                    >
+                      <ExternalLink size={16} />
+                    </button>
                     <button
                       type="button"
                       className="icon-btn m3-state"
