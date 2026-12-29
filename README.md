@@ -2,7 +2,7 @@
 
 **Fast, smart video, image, audio, and file compressor targeting Discord upload limits — strictly under 20 MB.**
 
-`under20MB` pairs a **Material 3 Expressive** desktop app (Electron + React + TypeScript) with a scriptable CLI and a cross-platform hardware-aware FFmpeg engine. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
+`under20MB` pairs a **Material 3 Expressive** desktop app (**Tauri v2 + React + TypeScript**) with a native **Rust** compression engine, a standalone CLI (`under20mb-cli`), and hardware-aware **FFmpeg** orchestration. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
 
 ---
 
@@ -22,39 +22,58 @@
     - **Apple VideoToolbox** (`h264_videotoolbox`, `hevc_videotoolbox`)
     - **Linux VA-API** (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi`)
     - **CPU Software** (`libx264`, `libx265`, `libsvtav1`, `libvpx-vp9`)
-  - Caches probe results by SHA-256 hardware + FFmpeg signature (7-day TTL) with 1-click **Re-detect hardware** in the GUI and `--redetect` in the CLI.
+  - Caches probe results by hardware + FFmpeg signature (7-day TTL) with 1-click **Re-detect hardware** in the GUI and `--redetect` in the CLI.
   - Explains every automatic encoder choice in plain language (**"Why this encoder?"**).
 - **Non-Video File Pipelines:**
   - **Images** (`.png`, `.jpg`, `.webp`, `.bmp`, `.tiff`, `.gif`, `.avif`, `.jxl`) — Alpha-preserving `libwebp` by default (`jpeg`, `png`, `jxl` overrides available) with iterative quality and Lanczos dimension search; animated GIF/WebP converts cleanly to Discord-safe MP4.
   - **Audio** (`.wav`, `.flac`, `.aiff`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`) — Exact bitrate calculation clamped to transparency caps (`aac` `.m4a` `+faststart` or `libopus` `.ogg` with auto-mono at `<= 40 kbps`).
-  - **Documents & General Files** — Pure-JS maximum-compression ZIP (`fflate` DEFLATE level 9) with honest incompressible-data warnings (never writes broken/truncated archives).
+  - **Documents & General Files** — Native Rust maximum-compression ZIP (DEFLATE level 9 via `zip`) with honest incompressible-data warnings (never writes broken/truncated archives).
 - **Material 3 Expressive Desktop UI:**
+  - Native **Tauri v2** WebView2 shell with native OS drag-and-drop, file/folder pickers, and shell actions (`open_file`, `reveal_in_folder`, `open_folder`).
   - Light & Dark themes (OS-synced or manual) across 4 expressive seed palettes (**Blurple Indigo**, **Ocean Teal**, **Terracotta**, **Sage**).
   - Bundled offline **Plus Jakarta Sans** and **JetBrains Mono** (`tabular-nums`) typography.
   - Drag-and-drop hero zone that compacts when batching, connected target-size button group, hardware capability popover, collapsible advanced settings drawer, live animated wavy linear progress indicators (`prefers-reduced-motion` aware), and floating action toolbar.
 
 ---
 
+## Binary & Installer Footprint
+
+Migrating from Electron to **Tauri v2 + Rust** drastically cuts shipped binary size while keeping FFmpeg & ffprobe bundled in the Windows `.msi` installer:
+
+| Artifact | Size | Notes |
+| :--- | ---: | :--- |
+| `under20mb.exe` (Tauri v2 desktop binary) | **9.03 MB** (8.61 MiB / 9,026,048 B) | **95.5% smaller (22.3× reduction)** vs previous 201.2 MB Electron `.exe` |
+| `under20mb-cli.exe` (standalone Rust CLI) | **1.37 MB** (1.31 MiB / 1,374,208 B) | Native single-file executable |
+| `under20MB_1.0.0_x64_en-US.msi` (Windows installer) | **55.48 MB** (52.91 MiB / 55,476,224 B) | Self-contained; bundles `ffmpeg.exe` (82.80 MB) + `ffprobe.exe` (63.06 MB) |
+
+If a newer system FFmpeg/ffprobe is installed on `PATH`, `under20MB` automatically prefers it and falls back to the bundled sidecars otherwise.
+
+---
+
 ## Verified Benchmarks
 
-Measured on **Windows 11 x64 · AMD Ryzen 7 5700X3D (16T) · AMD Radeon RX 7900 XT · FFmpeg `2026-06-30`**:
+Measured on **Windows 11 x64 · AMD Ryzen 7 5700X3D (16T) · AMD Radeon RX 7900 XT (driver `32.0.32031.5009`) · FFmpeg `2026-06-30` · `under20mb-cli.exe` (release)**:
 
-| Test Case | Input | Target / Mode | Output | Saved | Encoder / Format | Output Spec | Time | Quality / Verification |
-| :--- | ---: | :--- | ---: | ---: | :--- | :--- | ---: | :--- |
-| High-motion 1080p60 video | 55.52 MB | 20 MB · `discord` | 19.01 MB (19,011,119 B) | 65.8% | `libx264` 2-pass + AAC (`mp4`) | 1920×1080 @ 60 fps (`yuv420p`, 20s) | 15.34s | SSIM 0.9786 · PSNR 37.37 dB |
-| High-motion 1080p60 video | 55.52 MB | 20 MB · `gpu` | 18.28 MB (18,276,248 B) | 67.1% | `h264_amf` (RX 7900 XT) + AAC (`mp4`) | 1920×1080 @ 60 fps (`yuv420p`, 20s) | 4.29s | SSIM 0.9743 · PSNR 37.11 dB |
-| High-motion 1080p60 video | 55.52 MB | 20 MB · `quality` | 19.07 MB (19,066,294 B) | 65.7% | `libsvtav1` 2-pass + Opus (`mp4`) | 1920×1080 @ 60 fps (`yuv420p10le`, 20s) | 53.47s | SSIM 0.9838 · PSNR 40.00 dB |
-| High-motion 1080p60 video | 55.52 MB | 10 MB · `discord` | 9.38 MB (9,382,826 B) | 83.1% | `libx264` 2-pass + AAC (`mp4`) | 1920×1080 @ 30 fps (`yuv420p`, 20s) | 8.50s | SSIM 0.9747 · PSNR 36.48 dB (30fps-aligned) |
-| 4K RGBA image (`.bmp`) | 37.75 MB | 20 MB | 246.2 KB (246,188 B) | 99.3% | `libwebp` (`q=90`, alpha) | 4096×2304 (`webp`) | 1.70s | Valid via `ffprobe` |
-| Stereo WAV audio (150s) | 28.80 MB | 20 MB | 4.53 MB (4,529,777 B) | 84.3% | `aac` (`m4a`, `+faststart`) | 48 kHz stereo (150s) | 3.71s | Valid via `ffprobe` |
-| JSONL dataset (`.jsonl`) | 28.16 MB | 20 MB | 944.2 KB (944,246 B) | 96.6% | `fflate` ZIP (DEFLATE-9) | 1 entry (`.zip`) | 0.96s | Byte-identical round-trip |
+| Test Case | Input | Target / Mode | Output | Saved | Encoder / Format | Time | Validation / Quality |
+| :--- | ---: | :--- | ---: | ---: | :--- | ---: | :--- |
+| High-motion 1080p60 video + stereo | 144.37 MB | 20 MB · `discord` | 18.94 MB (18,935,724 B) | 86.9% | `libx264` (2-pass, 1 att) | 8.52s | `ffprobe` OK (1080p60), SSIM 0.9908 · PSNR 41.38 dB |
+| High-motion 1080p60 video + stereo | 144.37 MB | 20 MB · `gpu` | 18.27 MB (18,274,200 B) | 87.3% | `h264_amf` RX 7900 XT (1 att) | 4.77s | `ffprobe` OK (1080p60), SSIM 0.9893 · PSNR 40.86 dB |
+| High-motion 1080p60 video + stereo | 144.37 MB | 10 MB · `discord` | 9.57 MB (9,572,764 B) | 93.4% | `libx264` (2-pass, 1 att) | 5.53s | `ffprobe` OK (1080p30), SSIM 0.9466 · PSNR 23.95 dB |
+| 4K RGBA image (`.bmp`) | 33.18 MB | 20 MB | 0.25 MB (249,804 B) | 99.2% | `libwebp` | 2.01s | `ffprobe` OK (WebP 3840×2160) |
+| Stereo WAV audio (150s) | 28.80 MB | 20 MB | 4.53 MB (4,529,384 B) | 84.3% | `aac` (`.m4a`) | 4.50s | `ffprobe` OK (AAC 48 kHz, 150.0s) |
+| JSONL dataset (`.jsonl`) | 28.44 MB | 20 MB | 1.58 MB (1,581,968 B) | 94.4% | Rust `zip` DEFLATE-9 | 1.49s* | Valid ZIP, byte-exact 28,442,812 B CRC check |
+
+*\*1.49 s includes full CLI process launch + hardware cache validation (previous Electron/Node `fflate` ran ~0.96 s in-process).*
 
 ---
 
 ## Requirements
 
-- **Node.js 20+** (zero native C++ build tools / MSVC required)
-- **FFmpeg & ffprobe** available on `PATH` (for video, image, and audio compression)
+- **Node.js 20+** (for building the React/Vite frontend and running Tauri CLI)
+- **Rust stable toolchain** (`rustc` / `cargo`)
+- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11; required on Windows 10)
+- **Windows build tools** (MSVC Build Tools / C++ workload) when compiling from source on Windows
+- **FFmpeg & ffprobe** on `PATH` for local development (bundled automatically inside the `.msi` installer via `npm run dist:msi`)
 
 ---
 
@@ -68,15 +87,25 @@ npm install
 
 > **Windows PowerShell tip:** If PowerShell execution policy blocks `npm.ps1` / `npx.ps1`, invoke `npm.cmd` and `npx.cmd` instead.
 
-### Run the Desktop App (Electron)
+### Run the Desktop App (Tauri v2)
 
 ```bash
 npm run desktop
 ```
 
+Runs `tauri dev` with live Vite frontend reload and the Rust backend.
+
+### Build Release Binaries
+
+```bash
+npm run build
+```
+
+Builds the production Vite renderer (`dist/`) and release Rust binaries (`src-tauri/target/release/under20mb.exe` and `src-tauri/target/release/under20mb-cli.exe`).
+
 ### Windows `.msi` Installer
 
-Build a self-contained per-user Windows installer (`release/under20MB-1.0.0-win-x64.msi`) with `ffmpeg` and `ffprobe` bundled automatically — zero manual FFmpeg setup required on fresh Windows PCs (if a newer system FFmpeg is installed on `PATH`, `under20MB` automatically prefers it and falls back to the bundled binaries otherwise):
+Build a self-contained Windows installer (`src-tauri/target/release/bundle/msi/under20MB_1.0.0_x64_en-US.msi`) with `ffmpeg.exe` and `ffprobe.exe` staged and bundled automatically:
 
 ```bash
 npm run dist:msi
@@ -84,27 +113,18 @@ npm run dist:msi
 
 Tagged releases (`v*`) also build and attach the Windows `.msi` installer automatically via GitHub Actions (`.github/workflows/release.yml`).
 
-### Run in Browser Dev Mode (Vite + Local HTTP/SSE Bridge)
+### Typecheck & Test
 
 ```bash
-npm run dev
-```
-
-Starts the local HTTP/SSE compression bridge on `http://127.0.0.1:43120` and the Vite dev server on `http://127.0.0.1:5173`.
-
-### Build, Typecheck & Test
-
-```bash
-npm run typecheck   # TypeScript strict check across main, preload, shared, renderer & tests
-npm test            # Vitest unit & integration suite
-npm run build       # Builds renderer (dist/) and Node/Electron bundles (dist-electron/)
+npm run typecheck   # TypeScript strict check across renderer, shared types & tests
+npm test            # Runs Vitest unit tests AND cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 ---
 
 ## CLI Usage
 
-Build once with `npm run build`, then run via `npm run cli -- ...` (or `node dist-electron/cli.js ...`):
+Run via Cargo (`npm run cli -- ...`) or execute the compiled release binary (`src-tauri/target/release/under20mb-cli.exe ...`):
 
 ```bash
 # Default: compress strictly under 20 MB for universal Discord inline playback
@@ -150,29 +170,45 @@ npm run cli -- --redetect --json
 
 ```text
 under20MB/
-├── electron/
-│   ├── main.ts                  # Electron main process, native dialogs, shell actions, IPC
-│   └── preload.ts               # Sandboxed window.under20mb contextBridge API
+├── .github/workflows/
+│   └── release.yml              # Windows Tauri v2 MSI build & GitHub Release workflow
+├── src-tauri/
+│   ├── Cargo.toml               # Rust crate & Tauri v2 dependencies
+│   ├── tauri.conf.json          # Window config, bundler settings & sidecar resources
+│   ├── build.rs                 # Ensures bin/ resource glob works in clean checkouts
+│   ├── capabilities/default.json # Tauri v2 permissions (dialog, opener, events)
+│   ├── icons/                   # App icons for window & MSI installer
+│   ├── src/
+│   │   ├── main.rs              # Windows GUI entry point
+│   │   ├── lib.rs               # Tauri v2 app setup, event sink & 18 IPC commands
+│   │   ├── bin/under20mb-cli.rs # Standalone Tokio CLI (under20mb-cli)
+│   │   ├── binaries.rs          # PATH-first + bundled sidecar FFmpeg/ffprobe lookup
+│   │   ├── compression_planner.rs # Bitrate budget, adaptive audio & BPPF ladder planner
+│   │   ├── encoder_selector.rs  # Cross-platform encoder auto-selector & rationale
+│   │   ├── hardware_detector.rs # OS/GPU discovery, null-muxer probe & signature cache
+│   │   ├── probe.rs             # ffprobe media inspection & thumbnail extraction
+│   │   ├── video.rs             # 1/2-pass FFmpeg runner, progress parser & retry loop
+│   │   ├── files.rs             # Image (WebP/JPEG/PNG/JXL), Audio & Rust ZIP pipelines
+│   │   ├── queue.rs             # Async batch queue, cancellation & event emission
+│   │   ├── settings.rs          # Persisted user settings store
+│   │   ├── types.rs             # Serde IPC & domain contracts matching src/shared/types.ts
+│   │   └── utils.rs             # Atomic file moves, safe paths & hidden-window spawning
+│   └── tests/
+│       └── engine_tests.rs      # Rust integration tests (HW profiles, BPPF, ZIP, x264)
 ├── src/
-│   ├── shared/
-│   │   ├── types.ts             # Shared contracts, IPC channels, defaults & helpers
-│   │   ├── encoder-selector.ts  # Pure cross-platform encoder auto-selector & rationale
-│   │   └── compression-planner.ts # Pure bitrate budget, adaptive audio & BPPF ladder planner
-│   ├── engine/
-│   │   ├── hardware-detector.ts # Cross-platform OS/GPU discovery, null-muxer probe & cache
-│   │   ├── probe.ts             # ffprobe media inspection & thumbnail extraction
-│   │   ├── video.ts             # 1/2-pass FFmpeg runner, -progress parser & retry loop
-│   │   ├── files.ts             # Image (WebP/JPEG/PNG/JXL), Audio & fflate ZIP pipelines
-│   │   ├── queue.ts             # Sequential batch queue, AbortSignal cancellation & events
-│   │   ├── settings.ts          # Persisted user settings store
-│   │   └── utils.ts             # Atomic file moves, safe paths & cleanup helpers
-│   ├── renderer/                # Material 3 Expressive React 19 UI + dual-runtime API adapter
-│   ├── server.ts                # Local HTTP + SSE bridge matching Under20MBApi
-│   └── cli.ts                   # Command-line interface
+│   ├── shared/types.ts          # Shared TypeScript contracts, Tauri channels & helpers
+│   └── renderer/
+│       ├── App.tsx              # Root shell + native Tauri drag-and-drop wiring
+│       ├── api.ts               # Tauri v2 invoke/listen client + browser preview fallback
+│       ├── components/          # TopAppBar, DropZone, ControlStrip, HardwarePopover,
+│       │                        # QueueCard, WavyProgressBar, FloatingToolbar
+│       ├── styles/              # Material 3 Expressive design tokens & global styles
+│       └── utils/format.ts      # Formatting helpers
 ├── scripts/
-│   ├── build-main.mjs           # esbuild CJS bundler for main, preload, server & cli
-│   └── dev.mjs                  # Launches local bridge + Vite dev server together
-└── tests/                       # Vitest unit & integration tests
+│   └── stage-ffmpeg.mjs         # Stages ffmpeg.exe & ffprobe.exe into src-tauri/bin/
+└── tests/
+    ├── scaffold.test.ts         # Vitest unit tests for shared TS types & helpers
+    └── fixtures/                # Shared hardware profile fixtures
 ```
 
 ---
