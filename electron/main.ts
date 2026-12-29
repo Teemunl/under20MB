@@ -1,32 +1,35 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
+import { CompressionQueue } from '../src/engine/queue';
 import {
-  createEmptyHardwareCapabilities,
-  DEFAULT_APP_SETTINGS,
   IPC_CHANNELS,
   type AppSettings,
+  type BatchState,
   type CompressionOptions,
   type HardwareCapabilities,
   type MediaProbeInfo,
+  type ProgressEvent,
   type QueueJob,
 } from '../src/shared/types';
 
 let mainWindow: BrowserWindow | null = null;
-let currentSettings: AppSettings = {
-  ...DEFAULT_APP_SETTINGS,
-  advancedOptions: { ...DEFAULT_APP_SETTINGS.advancedOptions },
-};
-let cachedCapabilities: HardwareCapabilities = createEmptyHardwareCapabilities();
-const jobs: QueueJob[] = [];
+let queue: CompressionQueue | null = null;
+
+function sendToRenderer(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 980,
-    height: 760,
-    minWidth: 760,
-    minHeight: 620,
-    backgroundColor: '#121319',
+    width: 1060,
+    height: 780,
+    minWidth: 900,
+    minHeight: 640,
+    backgroundColor: '#11131a',
     show: false,
+    title: 'under20MB',
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -51,18 +54,28 @@ function createWindow(): void {
   });
 }
 
-function registerIpcHandlers(): void {
-  ipcMain.handle(IPC_CHANNELS.GET_CAPABILITIES, async () => cachedCapabilities);
-
-  ipcMain.handle(IPC_CHANNELS.REDETECT_HARDWARE, async () => {
-    cachedCapabilities = createEmptyHardwareCapabilities();
-    mainWindow?.webContents.send(IPC_CHANNELS.EVENT_CAPABILITIES, cachedCapabilities);
-    return cachedCapabilities;
+function registerIpcHandlers(engine: CompressionQueue): void {
+  engine.on('job-update', (job: QueueJob) => {
+    sendToRenderer(IPC_CHANNELS.EVENT_JOB_UPDATE, job);
   });
+  engine.on('progress', (event: ProgressEvent) => {
+    sendToRenderer(IPC_CHANNELS.EVENT_PROGRESS, event);
+  });
+  engine.on('batch-state', (state: BatchState) => {
+    sendToRenderer(IPC_CHANNELS.EVENT_BATCH_STATE, state);
+  });
+  engine.on('capabilities', (caps: HardwareCapabilities) => {
+    sendToRenderer(IPC_CHANNELS.EVENT_CAPABILITIES, caps);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GET_CAPABILITIES, async () => engine.getCapabilities());
+
+  ipcMain.handle(IPC_CHANNELS.REDETECT_HARDWARE, async () => engine.redetectHardware());
 
   ipcMain.handle(IPC_CHANNELS.PICK_FILES, async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
+      title: 'Select files to compress under your limit',
     });
     return result.canceled ? [] : result.filePaths;
   });
@@ -70,28 +83,57 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.PICK_OUTPUT_DIR, async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
+      title: 'Choose output folder',
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
 
-  ipcMain.handle(IPC_CHANNELS.INSPECT_FILES, async (_event, _paths: string[]): Promise<MediaProbeInfo[]> => {
-    return [];
-  });
-
   ipcMain.handle(
-    IPC_CHANNELS.ENQUEUE_FILES,
-    async (_event, _paths: string[], _options?: Partial<CompressionOptions>): Promise<QueueJob[]> => {
-      return [];
+    IPC_CHANNELS.INSPECT_FILES,
+    async (_event, paths: string[]): Promise<MediaProbeInfo[]> => {
+      return engine.inspectFiles(Array.isArray(paths) ? paths : []);
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.GET_JOBS, async () => jobs);
-  ipcMain.handle(IPC_CHANNELS.START_COMPRESSION, async () => undefined);
-  ipcMain.handle(IPC_CHANNELS.CANCEL_ALL, async () => undefined);
-  ipcMain.handle(IPC_CHANNELS.CANCEL_JOB, async () => undefined);
-  ipcMain.handle(IPC_CHANNELS.RETRY_JOB, async () => null);
-  ipcMain.handle(IPC_CHANNELS.REMOVE_JOB, async () => undefined);
-  ipcMain.handle(IPC_CHANNELS.CLEAR_DONE, async () => undefined);
+  ipcMain.handle(
+    IPC_CHANNELS.ENQUEUE_FILES,
+    async (_event, paths: string[], options?: Partial<CompressionOptions>): Promise<QueueJob[]> => {
+      return engine.enqueueFiles(Array.isArray(paths) ? paths : [], options);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.GET_JOBS, async () => engine.getJobs());
+
+  ipcMain.handle(
+    IPC_CHANNELS.START_COMPRESSION,
+    async (_event, jobIds?: string[], options?: Partial<CompressionOptions>) => {
+      void engine.startCompression(jobIds, options);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.CANCEL_ALL, async () => {
+    engine.cancelAll();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CANCEL_JOB, async (_event, id: string) => {
+    if (id) engine.cancelJob(id);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.RETRY_JOB,
+    async (_event, id: string, overrides?: Partial<CompressionOptions>) => {
+      if (!id) return null;
+      return engine.retryJob(id, overrides);
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.REMOVE_JOB, async (_event, id: string) => {
+    if (id) engine.removeJob(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CLEAR_DONE, async () => {
+    engine.clearDone();
+  });
 
   ipcMain.handle(IPC_CHANNELS.OPEN_FILE, async (_event, filePath: string) => {
     if (filePath) await shell.openPath(filePath);
@@ -105,23 +147,17 @@ function registerIpcHandlers(): void {
     if (folderPath) await shell.openPath(folderPath);
   });
 
-  ipcMain.handle(IPC_CHANNELS.GET_SETTINGS, async () => currentSettings);
+  ipcMain.handle(IPC_CHANNELS.GET_SETTINGS, async () => engine.getSettings());
 
   ipcMain.handle(IPC_CHANNELS.SAVE_SETTINGS, async (_event, patch: Partial<AppSettings>) => {
-    currentSettings = {
-      ...currentSettings,
-      ...patch,
-      advancedOptions: {
-        ...currentSettings.advancedOptions,
-        ...(patch.advancedOptions ?? {}),
-      },
-    };
-    return currentSettings;
+    return engine.saveSettings(patch);
   });
 }
 
 app.whenReady().then(() => {
-  registerIpcHandlers();
+  const userDataDir = app.getPath('userData');
+  queue = new CompressionQueue({ dataDir: userDataDir, autoDetect: true });
+  registerIpcHandlers(queue);
   createWindow();
 
   app.on('activate', () => {
@@ -129,6 +165,10 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  queue?.cancelAll();
 });
 
 app.on('window-all-closed', () => {
