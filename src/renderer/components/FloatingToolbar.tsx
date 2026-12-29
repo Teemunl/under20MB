@@ -136,7 +136,7 @@ export function FloatingToolbar({
               title="All files finished — click to add more files"
             >
               {batch.errorJobs === 0 ? <Check size={16} strokeWidth={2.75} /> : <Plus size={16} />}
-              {batch.errorJobs === 0 ? 'All Done ✓' : 'Add More'}
+              {batch.errorJobs === 0 ? 'All Done' : 'Add More'}
             </button>
           ) : (
             <button

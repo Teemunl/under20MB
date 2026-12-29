@@ -71,9 +71,13 @@ export function QueueCard({
   const ext = getFileExtension(job.fileName);
   const percent = Math.max(0, Math.min(100, Math.round(job.progress?.percent ?? 0)));
 
-  const encoderId = job.encoderUsed ?? job.plan?.encoderSelection.videoEncoder;
-  const encoderReason = job.encoderReason ?? job.plan?.encoderSelection.reason;
-  const compatNote = job.compatibilityNote ?? job.plan?.encoderSelection.compatibilityNote;
+  const isVideo = job.category === 'video';
+  const encoderId =
+    job.encoderUsed ?? (isVideo ? job.plan?.encoderSelection.videoEncoder : undefined);
+  const encoderReason =
+    job.encoderReason ?? (isVideo ? job.plan?.encoderSelection.reason : undefined);
+  const compatNote =
+    job.compatibilityNote ?? (isVideo ? job.plan?.encoderSelection.compatibilityNote : undefined);
 
   const targetLabel = `${job.targetMB} MB`;
   const outputPath = job.outputPath;
