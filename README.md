@@ -1,5 +1,11 @@
 # under20MB
 
+<p>
+  <img src="build/icon.png" alt="under20MB logo" height="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshot-main.png" alt="under20MB v2.0 interface" height="240" />
+</p>
+
 **Fast, smart video, image, audio, and file compressor targeting Discord upload limits — strictly under 20 MB.**
 
 `under20MB` pairs a **Material 3 Expressive** desktop app (**Tauri v2 + React + TypeScript**) with a native **Rust** compression engine, a standalone CLI (`under20mb-cli`), and hardware-aware **FFmpeg** orchestration. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
