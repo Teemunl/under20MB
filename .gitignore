@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-electron/
+release/
+out/
+
+# FFmpeg 2-pass and diagnostic logs
+*.log
+*.log.mbtree
+*.log.cutree
+*.mbtree
+*.cutree
+ffmpeg2pass*
+
+# Temp / scratch media
+tmp/
+.tmp/
+*.tmp
+*.part
+test-artifacts/
+
+# Coverage & caches
+coverage/
+.vitest/
+.vite/
+*.tsbuildinfo
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
