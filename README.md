@@ -74,6 +74,16 @@ npm install
 npm run desktop
 ```
 
+### Windows `.msi` Installer
+
+Build a self-contained per-user Windows installer (`release/under20MB-1.0.0-win-x64.msi`) with `ffmpeg` and `ffprobe` bundled automatically — zero manual FFmpeg setup required on fresh Windows PCs (if a newer system FFmpeg is installed on `PATH`, `under20MB` automatically prefers it and falls back to the bundled binaries otherwise):
+
+```bash
+npm run dist:msi
+```
+
+Tagged releases (`v*`) also build and attach the Windows `.msi` installer automatically via GitHub Actions (`.github/workflows/release.yml`).
+
 ### Run in Browser Dev Mode (Vite + Local HTTP/SSE Bridge)
 
 ```bash

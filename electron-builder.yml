@@ -1,0 +1,32 @@
+appId: com.teemunl.under20mb
+productName: under20MB
+copyright: Copyright © 2026 Teemunl
+directories:
+  buildResources: build
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.ico
+  - build/icon.png
+  - package.json
+  - "!**/*.map"
+extraResources:
+  - from: build/bin
+    to: bin
+    filter:
+      - "**/*"
+win:
+  icon: build/icon.ico
+  target:
+    - target: msi
+      arch:
+        - x64
+msi:
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: under20MB
+  runAfterFinish: true
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"

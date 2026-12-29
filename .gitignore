@@ -6,6 +6,7 @@ dist/
 dist-electron/
 release/
 out/
+build/bin/
 
 # FFmpeg 2-pass and diagnostic logs
 *.log

@@ -14,6 +14,7 @@ import {
   type HwVendor,
 } from '../shared/types';
 import { getDefaultDataDir } from './settings';
+import { resolveBinaryCandidates } from './binaries';
 import { runProcess } from './utils';
 
 export const PROBE_SCHEMA_VERSION = '1.0.0';
@@ -56,6 +57,7 @@ export interface DetectHardwareOptions {
   system?: SystemInfoProvider;
   ffmpegPath?: string;
   ffprobePath?: string;
+  bundledBinDir?: string;
   forceRedetect?: boolean;
   probeTimeoutMs?: number;
 }
@@ -476,37 +478,66 @@ async function discoverGpus(
   return { gpus: [] };
 }
 
+async function resolveWorkingBinary(
+  kind: 'ffmpeg' | 'ffprobe',
+  overridePath: string | undefined,
+  bundledBinDir: string | undefined,
+  runner: CommandRunner,
+): Promise<{ path: string; res: CommandResult }> {
+  const candidates = resolveBinaryCandidates(kind, overridePath, { bundledBinDir });
+  let lastResult: CommandResult = {
+    code: -1,
+    stdout: '',
+    stderr: `${kind} not found`,
+  };
+  let lastPath = candidates[0] ?? kind;
+
+  for (const candidate of candidates) {
+    lastPath = candidate;
+    const res = await runner(candidate, ['-version'], { timeoutMs: 4000 }).catch(() => ({
+      code: -1,
+      stdout: '',
+      stderr: `${kind} not found`,
+    }));
+    lastResult = res;
+    if (res.code === 0) {
+      return { path: candidate, res };
+    }
+  }
+
+  return { path: lastPath, res: lastResult };
+}
+
 export async function detectHardwareCapabilities(
   options: DetectHardwareOptions = {},
 ): Promise<HardwareCapabilities> {
   const runner = options.runner ?? defaultCommandRunner;
   const system = options.system ?? defaultSystemInfoProvider();
   const now = system.now ?? (() => Date.now());
-  const ffmpegPath = options.ffmpegPath ?? 'ffmpeg';
-  const ffprobePath = options.ffprobePath ?? 'ffprobe';
   const probeTimeoutMs = options.probeTimeoutMs ?? ENCODER_PROBE_TIMEOUT_MS;
   const cacheStore =
     options.cacheStore ?? new FileCacheStore(options.cacheDir ?? getDefaultDataDir());
 
-  // Run basic introspection + GPU discovery in parallel
-  const [ffmpegVersionRes, ffprobeVersionRes, encodersRes, gpuInfo] = await Promise.all([
-    runner(ffmpegPath, ['-version'], { timeoutMs: 4000 }).catch(() => ({
-      code: -1,
-      stdout: '',
-      stderr: 'ffmpeg not found',
-    })),
-    runner(ffprobePath, ['-version'], { timeoutMs: 4000 }).catch(() => ({
-      code: -1,
-      stdout: '',
-      stderr: 'ffprobe not found',
-    })),
-    runner(ffmpegPath, ['-hide_banner', '-encoders'], { timeoutMs: 4000 }).catch(() => ({
-      code: -1,
-      stdout: '',
-      stderr: 'failed to list encoders',
-    })),
+  // Resolve ffmpeg/ffprobe (PATH first, then bundled fallback) and discover GPUs in parallel
+  const [ffmpegResolved, ffprobeResolved, gpuInfo] = await Promise.all([
+    resolveWorkingBinary('ffmpeg', options.ffmpegPath, options.bundledBinDir, runner),
+    resolveWorkingBinary('ffprobe', options.ffprobePath, options.bundledBinDir, runner),
     discoverGpus(runner, system),
   ]);
+
+  const ffmpegPath = ffmpegResolved.path;
+  const ffprobePath = ffprobeResolved.path;
+  const ffmpegVersionRes = ffmpegResolved.res;
+  const ffprobeVersionRes = ffprobeResolved.res;
+
+  const encodersRes =
+    ffmpegVersionRes.code === 0
+      ? await runner(ffmpegPath, ['-hide_banner', '-encoders'], { timeoutMs: 4000 }).catch(() => ({
+          code: -1,
+          stdout: '',
+          stderr: 'failed to list encoders',
+        }))
+      : { code: -1, stdout: '', stderr: 'ffmpeg not found' };
 
   const ffmpegAvailable = ffmpegVersionRes.code === 0;
   const ffprobeAvailable = ffprobeVersionRes.code === 0;

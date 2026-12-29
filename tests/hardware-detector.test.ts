@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildProbeArgs,
@@ -163,6 +166,65 @@ describe('hardware-detector parsers & cache', () => {
     const fifth = await redetectHardwareCapabilities({ runner, cacheStore: cache, system });
     expect(fifth.cacheHit).toBe(false);
     expect(probeCalls).toBeGreaterThan(callsBeforeRedetect);
+  });
+
+  it('falls back to bundled ffmpeg/ffprobe binaries when system PATH fails', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'under20mb-bin-test-'));
+    const exeSuffix = process.platform === 'win32' ? '.exe' : '';
+    const bundledFfmpeg = join(tempDir, `ffmpeg${exeSuffix}`);
+    const bundledFfprobe = join(tempDir, `ffprobe${exeSuffix}`);
+    writeFileSync(bundledFfmpeg, 'stub');
+    writeFileSync(bundledFfprobe, 'stub');
+
+    try {
+      const runner: CommandRunner = async (cmd, args) => {
+        if (cmd === 'ffmpeg' || cmd === 'ffprobe') {
+          return { code: -1, stdout: '', stderr: `${cmd} not found on PATH` };
+        }
+        if (cmd === bundledFfmpeg && args[0] === '-version') {
+          return { code: 0, stdout: 'ffmpeg version N-bundled Copyright', stderr: '' };
+        }
+        if (cmd === bundledFfprobe && args[0] === '-version') {
+          return { code: 0, stdout: 'ffprobe version N-bundled', stderr: '' };
+        }
+        if (cmd === bundledFfmpeg && args.includes('-encoders')) {
+          return { code: 0, stdout: FAKE_ENCODERS, stderr: '' };
+        }
+        if (cmd === 'powershell') {
+          return { code: 0, stdout: '[]', stderr: '' };
+        }
+        if (cmd === bundledFfmpeg) {
+          return { code: 0, stdout: '', stderr: '' };
+        }
+        return { code: -1, stdout: '', stderr: 'unexpected command' };
+      };
+
+      const cache = createMemoryCache();
+      const system: SystemInfoProvider = {
+        platform: 'win32',
+        arch: 'x64',
+        osRelease: '10.0.22631',
+        cpuModel: 'Test CPU',
+        cpuThreads: 8,
+        totalMemBytes: 16e9,
+      };
+
+      const caps = await detectHardwareCapabilities({
+        runner,
+        cacheStore: cache,
+        system,
+        bundledBinDir: tempDir,
+      });
+
+      expect(caps.ffmpegAvailable).toBe(true);
+      expect(caps.ffprobeAvailable).toBe(true);
+      expect(caps.ffmpegPath).toBe(bundledFfmpeg);
+      expect(caps.ffprobePath).toBe(bundledFfprobe);
+      expect(caps.ffmpegVersion).toBe('N-bundled');
+      expect(caps.encoders.libx264.available).toBe(true);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
 

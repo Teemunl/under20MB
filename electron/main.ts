@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CompressionQueue } from '../src/engine/queue';
 import {
@@ -21,7 +22,14 @@ function sendToRenderer(channel: string, payload: unknown): void {
   }
 }
 
+function resolveWindowIconPath(): string | undefined {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidate = join(__dirname, '../build', iconFile);
+  return existsSync(candidate) ? candidate : undefined;
+}
+
 function createWindow(): void {
+  const iconPath = resolveWindowIconPath();
   mainWindow = new BrowserWindow({
     width: 1060,
     height: 780,
@@ -30,6 +38,7 @@ function createWindow(): void {
     backgroundColor: '#11131a',
     show: false,
     title: 'under20MB',
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
