@@ -78,7 +78,7 @@ impl CompressionQueue {
 
     pub fn spawn_initial_detection(&self) {
         let me = self.clone();
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             let _ = me.get_capabilities().await;
         });
     }
