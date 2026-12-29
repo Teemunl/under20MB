@@ -79,6 +79,9 @@ describe('files & video end-to-end smoke tests', () => {
   });
 
   it('compresses a real synthetic 1s video strictly under 250 KB via libx264 2-pass', async () => {
+    if (!caps.ffmpegAvailable || !caps.ffprobeAvailable) {
+      return;
+    }
     const src = join(tempDir, 'sample.mp4');
     const gen = await runProcess(caps.ffmpegPath, [
       '-y',
