@@ -3,10 +3,11 @@ node_modules/
 
 # Build outputs
 dist/
-dist-electron/
+src-tauri/target/
+src-tauri/bin/
+src-tauri/gen/
 release/
 out/
-build/bin/
 
 # FFmpeg 2-pass and diagnostic logs
 *.log

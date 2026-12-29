@@ -6,7 +6,7 @@ import ffprobeStatic from 'ffprobe-static';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
-const binDir = join(rootDir, 'build', 'bin');
+const binDir = join(rootDir, 'src-tauri', 'bin');
 const isWin = process.platform === 'win32';
 
 const resolvedFfmpeg = typeof ffmpegPath === 'string' ? ffmpegPath : null;

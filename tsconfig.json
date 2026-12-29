@@ -21,10 +21,9 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
-    "electron/**/*.ts",
     "tests/**/*.ts",
     "vite.config.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["node_modules", "dist", "dist-electron", "release"]
+  "exclude": ["node_modules", "dist", "src-tauri"]
 }

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "under20MB",
+  "version": "1.0.0",
+  "identifier": "com.teemunl.under20mb",
+  "build": {
+    "beforeDevCommand": "npm run dev:renderer",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build:renderer",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "under20MB",
+        "width": 1060,
+        "height": 780,
+        "minWidth": 900,
+        "minHeight": 640,
+        "backgroundColor": "#11131a",
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "bin/*": "bin/"
+    },
+    "copyright": "Copyright © 2026 Teemunl",
+    "windows": {
+      "wix": {
+        "language": "en-US"
+      }
+    }
+  }
+}
