@@ -6,6 +6,14 @@
   <img src="docs/screenshot-main.png" alt="under20MB v2.0 interface" height="240" />
 </p>
 
+<p>
+  <img src="https://img.shields.io/badge/Rust-CE422B?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Tauri-24C8D8?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri" />
+  <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/FFmpeg-007808?style=for-the-badge&logo=ffmpeg&logoColor=white" alt="FFmpeg" />
+</p>
+
 **Fast, smart video, image, audio, and file compressor targeting Discord upload limits — strictly under 20 MB.**
 
 `under20MB` pairs a **Material 3 Expressive** desktop app (**Tauri v2 + React + TypeScript**) with a native **Rust** compression engine, a standalone CLI (`under20mb-cli`), and hardware-aware **FFmpeg** orchestration. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
