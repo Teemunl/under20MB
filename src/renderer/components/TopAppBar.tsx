@@ -77,7 +77,7 @@ export const TopAppBar = React.memo(function TopAppBar({
             </svg>
           </div>
           <h1 className="brand-title">under20MB</h1>
-          <span className="version-chip">v2.0</span>
+          <span className="version-chip">v2.1</span>
         </div>
 
         <div className="app-bar-spacer" />
