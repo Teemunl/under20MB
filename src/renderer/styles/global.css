@@ -1,5 +1,5 @@
 /* ==========================================================================
-   under20MB v1.0 — Material 3 Expressive Component & Layout Stylesheet
+   under20MB v2.0 — Material 3 Expressive Component & Layout Stylesheet
    ========================================================================== */
 
 *,
@@ -21,8 +21,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition:
-    background-color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing),
-    color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing);
+    background-color var(--t-def-fx),
+    color var(--t-def-fx);
 }
 
 button,
@@ -66,28 +66,29 @@ button:disabled {
 }
 
 /* Tabular mono typography helpers */
-.mono-metric {
+.mono-metric,
+.mono-metric-strong,
+.mono-micro {
   font-family: var(--md-sys-typescale-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-metric {
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .mono-metric-strong {
-  font-family: var(--md-sys-typescale-font-mono);
   font-size: 13px;
   line-height: 18px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .mono-micro {
-  font-family: var(--md-sys-typescale-font-mono);
   font-size: 11px;
   line-height: 16px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Subtle M3 scrollbar */
@@ -108,9 +109,7 @@ button:disabled {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 46%, transparent);
-  border: 3px solid transparent;
-  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 46%, transparent);
 }
 
 /* ==========================================================================
@@ -130,7 +129,7 @@ button:disabled {
   background-color: currentColor;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+  transition: opacity var(--t-fast-fx);
 }
 
 .m3-state:hover:not(:disabled)::after {
@@ -187,8 +186,8 @@ button:disabled {
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid transparent;
   transition:
-    border-color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing),
-    background-color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing);
+    border-color var(--t-def-fx),
+    background-color var(--t-def-fx);
 }
 
 .top-app-bar.is-scrolled {
@@ -223,8 +222,8 @@ button:disabled {
   justify-content: center;
   flex-shrink: 0;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+    border-radius var(--t-fast-sp),
+    transform var(--t-fast-sp);
 }
 
 .brand-lockup:hover .brand-mark {
@@ -289,9 +288,9 @@ button:disabled {
   letter-spacing: 0.2px;
   max-width: 248px;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx),
+    border-color var(--t-fast-fx);
 }
 
 .hw-status-pill:active {
@@ -360,7 +359,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+  transition: transform var(--t-fast-sp);
 }
 
 .palette-swatch-btn:hover {
@@ -378,8 +377,8 @@ button:disabled {
   display: block;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
   transition:
-    box-shadow var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+    box-shadow var(--t-fast-fx),
+    transform var(--t-fast-sp);
 }
 
 .palette-swatch-btn[aria-checked='true'] .palette-swatch-dot {
@@ -405,8 +404,8 @@ button:disabled {
   font-size: 12px;
   font-weight: 700;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx);
 }
 
 .theme-toggle-btn:active {
@@ -415,7 +414,7 @@ button:disabled {
 
 .theme-icon-wrap {
   display: inline-flex;
-  transition: transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+  transition: transform var(--t-fast-sp);
 }
 
 .theme-toggle-btn:hover .theme-icon-wrap {
@@ -449,7 +448,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  animation: m3-popover-in var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+  animation: m3-popover-in var(--t-fast-sp);
 }
 
 @keyframes m3-popover-in {
@@ -694,10 +693,10 @@ button:disabled {
   justify-content: center;
   gap: 8px;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    opacity var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    transform var(--t-fast-sp),
+    background-color var(--t-fast-fx),
+    opacity var(--t-fast-fx);
 }
 
 .btn-filled-pill:active:not(:disabled) {
@@ -725,8 +724,8 @@ button:disabled {
   justify-content: center;
   gap: 6px;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx);
 }
 
 .btn-tonal-pill:active:not(:disabled) {
@@ -750,7 +749,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+  transition: border-radius var(--t-fast-sp);
 }
 
 .btn-text-pill:active:not(:disabled) {
@@ -770,9 +769,9 @@ button:disabled {
   justify-content: center;
   flex-shrink: 0;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    color var(--t-fast-fx),
+    background-color var(--t-fast-fx);
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -810,12 +809,12 @@ button:disabled {
   text-align: center;
   gap: 14px;
   transition:
-    min-height var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default),
-    padding var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default),
-    border-radius var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing),
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    min-height var(--t-def-sp),
+    padding var(--t-def-sp),
+    border-radius var(--t-def-sp),
+    transform var(--t-fast-sp),
+    background-color var(--t-def-fx),
+    border-color var(--t-fast-fx);
 }
 
 .dropzone:hover {
@@ -842,8 +841,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   transition:
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+    transform var(--t-fast-sp),
+    border-radius var(--t-fast-sp);
 }
 
 .dropzone.is-drag-over .dropzone-badge {
@@ -959,7 +958,7 @@ button:disabled {
   gap: 12px;
   pointer-events: none;
   color: var(--md-sys-color-on-primary-container);
-  animation: m3-popover-in var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+  animation: m3-popover-in var(--t-fast-fx);
 }
 
 .global-drag-overlay-title {
@@ -1032,9 +1031,9 @@ button:disabled {
   font-weight: 600;
   white-space: nowrap;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx),
+    color var(--t-fast-fx);
 }
 
 .cbg-item:first-child {
@@ -1051,8 +1050,7 @@ button:disabled {
   border-radius: var(--m3e-cbg-pressed-radius);
 }
 
-.cbg-item[aria-checked='true'],
-.cbg-item.is-selected {
+.cbg-item[aria-checked='true'] {
   background-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
   border-radius: var(--m3e-cbg-selected-radius);
@@ -1125,10 +1123,10 @@ button:disabled {
   flex-direction: column;
   gap: 6px;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    transform var(--t-fast-sp),
+    background-color var(--t-fast-fx),
+    border-color var(--t-fast-fx);
 }
 
 .profile-card:active:not(:disabled) {
@@ -1247,7 +1245,7 @@ button:disabled {
 }
 
 .advanced-chevron {
-  transition: transform var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default);
+  transition: transform var(--t-def-sp);
 }
 
 .advanced-chevron.is-open {
@@ -1259,8 +1257,8 @@ button:disabled {
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default),
-    opacity var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing);
+    grid-template-rows var(--t-def-sp),
+    opacity var(--t-def-fx);
 }
 
 .advanced-collapse.is-open {
@@ -1286,10 +1284,6 @@ button:disabled {
   min-width: 0;
 }
 
-.field-group.is-full {
-  grid-column: 1 / -1;
-}
-
 .field-label {
   font-size: 12px;
   line-height: 16px;
@@ -1308,8 +1302,8 @@ button:disabled {
   font-size: 13px;
   font-weight: 500;
   transition:
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-color var(--t-fast-fx),
+    background-color var(--t-fast-fx);
 }
 
 .m3-select:hover:not(:disabled),
@@ -1338,8 +1332,8 @@ button:disabled {
   font-size: 12px;
   font-weight: 700;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx);
 }
 
 .mini-cbg-btn:first-child {
@@ -1436,8 +1430,8 @@ button:disabled {
   background-color: var(--md-sys-color-surface-container-highest);
   flex-shrink: 0;
   transition:
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    background-color var(--t-fast-fx),
+    border-color var(--t-fast-fx);
 }
 
 .m3-switch[aria-checked='true'] {
@@ -1459,10 +1453,10 @@ button:disabled {
   align-items: center;
   justify-content: center;
   transition:
-    left var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    width var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    height var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    left var(--t-fast-sp),
+    width var(--t-fast-sp),
+    height var(--t-fast-sp),
+    background-color var(--t-fast-fx);
 }
 
 .m3-switch[aria-checked='true'] .m3-switch-thumb {
@@ -1541,9 +1535,9 @@ button:disabled {
   flex-direction: column;
   gap: 10px;
   transition:
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    background-color var(--m3e-motion-effects-default-duration) var(--m3e-motion-effects-default-easing);
-  animation: m3-card-in var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default);
+    border-color var(--t-fast-fx),
+    background-color var(--t-def-fx);
+  animation: m3-card-in var(--t-def-sp);
 }
 
 @keyframes m3-card-in {
@@ -1776,8 +1770,8 @@ button:disabled {
   font-size: 11px;
   font-weight: 700;
   transition:
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    border-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing);
+    background-color var(--t-fast-fx),
+    border-color var(--t-fast-fx);
 }
 
 .why-chip[aria-expanded='true'] {
@@ -2036,7 +2030,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  animation: m3-toolbar-enter var(--m3e-motion-spatial-default-duration) var(--m3e-spring-default);
+  animation: m3-toolbar-enter var(--t-def-sp);
 }
 
 @keyframes m3-toolbar-enter {
@@ -2106,10 +2100,10 @@ button:disabled {
   gap: 8px;
   white-space: nowrap;
   transition:
-    border-radius var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast),
-    background-color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    color var(--m3e-motion-effects-fast-duration) var(--m3e-motion-effects-fast-easing),
-    transform var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+    border-radius var(--t-fast-sp),
+    background-color var(--t-fast-fx),
+    color var(--t-fast-fx),
+    transform var(--t-fast-sp);
 }
 
 .toolbar-primary-cta:active:not(:disabled) {
@@ -2144,7 +2138,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  animation: m3-popover-in var(--m3e-motion-spatial-fast-duration) var(--m3e-spring-fast);
+  animation: m3-popover-in var(--t-fast-sp);
 }
 
 /* Spinner utility */

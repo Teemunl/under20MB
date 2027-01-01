@@ -13,8 +13,8 @@ pub mod video;
 use crate::queue::{CompressionQueue, QueueEventSink};
 use crate::types::{
     AppSettings, AppSettingsPatch, BatchState, CompressionOptions, HardwareCapabilities,
-    MediaProbeInfo, ProgressEvent, QueueJob, EVENT_BATCH_STATE, EVENT_CAPABILITIES,
-    EVENT_JOB_UPDATE, EVENT_PROGRESS,
+    ProgressEvent, QueueJob, EVENT_BATCH_STATE, EVENT_CAPABILITIES, EVENT_JOB_UPDATE,
+    EVENT_PROGRESS,
 };
 use crate::utils::apply_no_window_std;
 use std::path::Path;
@@ -85,14 +85,6 @@ async fn pick_output_dir(app: AppHandle) -> Result<Option<String>, String> {
 
     let picked = rx.await.map_err(|_| "Folder dialog channel closed".to_string())?;
     Ok(picked.and_then(|fp| fp.into_path().ok()).map(|p| p.to_string_lossy().to_string()))
-}
-
-#[tauri::command]
-async fn inspect_files(
-    queue: State<'_, CompressionQueue>,
-    paths: Vec<String>,
-) -> Result<Vec<MediaProbeInfo>, String> {
-    Ok(queue.inspect_files(paths).await)
 }
 
 #[tauri::command]
@@ -229,7 +221,7 @@ async fn open_folder(app: AppHandle, folder_path: String) -> Result<(), String> 
 
 #[tauri::command]
 async fn get_settings(queue: State<'_, CompressionQueue>) -> Result<AppSettings, String> {
-    Ok(queue.get_settings())
+    Ok(queue.get_settings().await)
 }
 
 #[tauri::command]
@@ -237,7 +229,7 @@ async fn save_settings(
     queue: State<'_, CompressionQueue>,
     settings: AppSettingsPatch,
 ) -> Result<AppSettings, String> {
-    Ok(queue.save_settings(settings))
+    Ok(queue.save_settings(settings).await)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -259,7 +251,6 @@ pub fn run() {
             redetect_hardware,
             pick_files,
             pick_output_dir,
-            inspect_files,
             enqueue_files,
             get_jobs,
             start_compression,

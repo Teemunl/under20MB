@@ -14,10 +14,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "under20mb"
 path = "src/main.rs"
 
-[[bin]]
-name = "under20mb-cli"
-path = "src/bin/under20mb-cli.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

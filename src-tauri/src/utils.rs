@@ -1,4 +1,5 @@
 use crate::types::FileCategory;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -39,6 +40,10 @@ pub struct ProcessResult {
     pub stderr: String,
     pub timed_out: bool,
     pub aborted: bool,
+}
+
+pub fn extend_strs(args: &mut Vec<String>, items: &[&str]) {
+    args.extend(items.iter().map(|s| (*s).to_string()));
 }
 
 pub fn is_aborted(cancel: &Option<watch::Receiver<bool>>) -> bool {
@@ -109,64 +114,63 @@ pub async fn run_process(
     });
 
     let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
+        const MAX_STDERR_BYTES: usize = 64 * 1024;
+        let mut ring: VecDeque<u8> = VecDeque::new();
         if let Some(mut err) = stderr_pipe {
-            let _ = err.read_to_end(&mut buf).await;
+            let mut chunk = [0u8; 8 * 1024];
+            loop {
+                match err.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if n >= MAX_STDERR_BYTES {
+                            ring.clear();
+                            ring.extend(&chunk[n - MAX_STDERR_BYTES..n]);
+                        } else {
+                            let overflow = (ring.len() + n).saturating_sub(MAX_STDERR_BYTES);
+                            if overflow > 0 {
+                                ring.drain(..overflow);
+                            }
+                            ring.extend(&chunk[..n]);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
         }
-        let s = String::from_utf8_lossy(&buf).to_string();
-        if s.len() > 64 * 1024 {
-            s[s.len() - 64 * 1024..].to_string()
-        } else {
-            s
-        }
+        String::from_utf8_lossy(ring.make_contiguous()).into_owned()
     });
 
     let mut timed_out = false;
     let mut aborted = false;
 
-    let status_opt = match (timeout_ms, cancel) {
-        (Some(ms), Some(mut rx)) => {
-            let sleep = tokio::time::sleep(Duration::from_millis(ms));
-            tokio::pin!(sleep);
-            tokio::select! {
-                res = child.wait() => res.ok(),
-                _ = &mut sleep => {
-                    timed_out = true;
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    None
-                }
-                _ = wait_for_cancel(&mut rx) => {
-                    aborted = true;
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    None
-                }
-            }
+    let wait_timeout = async {
+        match timeout_ms {
+            Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+            None => std::future::pending::<()>().await,
         }
-        (Some(ms), None) => {
-            match tokio::time::timeout(Duration::from_millis(ms), child.wait()).await {
-                Ok(res) => res.ok(),
-                Err(_) => {
-                    timed_out = true;
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    None
-                }
-            }
+    };
+    let mut cancel_rx = cancel;
+    let wait_cancel = async {
+        match cancel_rx.as_mut() {
+            Some(rx) => wait_for_cancel(rx).await,
+            None => std::future::pending::<()>().await,
         }
-        (None, Some(mut rx)) => {
-            tokio::select! {
-                res = child.wait() => res.ok(),
-                _ = wait_for_cancel(&mut rx) => {
-                    aborted = true;
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    None
-                }
-            }
+    };
+
+    let status_opt = tokio::select! {
+        res = child.wait() => res.ok(),
+        _ = wait_timeout => {
+            timed_out = true;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            None
         }
-        (None, None) => child.wait().await.ok(),
+        _ = wait_cancel => {
+            aborted = true;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            None
+        }
     };
 
     let stdout = stdout_task.await.unwrap_or_default();

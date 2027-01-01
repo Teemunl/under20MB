@@ -8,7 +8,6 @@ import {
   type BatchState,
   type CompressionOptions,
   type HardwareCapabilities,
-  type MediaProbeInfo,
   type ProgressEvent,
   type QueueJob,
   type Under20MBApi,
@@ -20,15 +19,17 @@ export function isDesktopRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+function defaultSettings(): AppSettings {
+  return {
+    ...DEFAULT_APP_SETTINGS,
+    advancedOptions: { ...DEFAULT_APP_SETTINGS.advancedOptions },
+  };
+}
+
 function loadLocalSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) {
-      return {
-        ...DEFAULT_APP_SETTINGS,
-        advancedOptions: { ...DEFAULT_APP_SETTINGS.advancedOptions },
-      };
-    }
+    if (!raw) return defaultSettings();
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
       ...DEFAULT_APP_SETTINGS,
@@ -39,10 +40,7 @@ function loadLocalSettings(): AppSettings {
       },
     };
   } catch {
-    return {
-      ...DEFAULT_APP_SETTINGS,
-      advancedOptions: { ...DEFAULT_APP_SETTINGS.advancedOptions },
-    };
+    return defaultSettings();
   }
 }
 
@@ -89,7 +87,6 @@ const tauriApi: Under20MBApi = {
   redetectHardware: () => invoke<HardwareCapabilities>(IPC_CHANNELS.REDETECT_HARDWARE),
   pickFiles: () => invoke<string[]>(IPC_CHANNELS.PICK_FILES),
   pickOutputDir: () => invoke<string | null>(IPC_CHANNELS.PICK_OUTPUT_DIR),
-  inspectFiles: (paths: string[]) => invoke<MediaProbeInfo[]>(IPC_CHANNELS.INSPECT_FILES, { paths }),
   enqueueFiles: (paths: string[], options?: Partial<CompressionOptions>) =>
     invoke<QueueJob[]>(IPC_CHANNELS.ENQUEUE_FILES, { paths, options }),
   getJobs: () => invoke<QueueJob[]>(IPC_CHANNELS.GET_JOBS),
@@ -124,7 +121,6 @@ const previewApi: Under20MBApi = {
   redetectHardware: async () => createEmptyHardwareCapabilities(),
   pickFiles: async () => [],
   pickOutputDir: async () => null,
-  inspectFiles: async () => [],
   enqueueFiles: async () => [],
   getJobs: async () => [],
   startCompression: async () => {},
@@ -156,38 +152,4 @@ const previewApi: Under20MBApi = {
   onCapabilities: () => noopUnlisten,
 };
 
-export const api: Under20MBApi = {
-  getCapabilities: () => (isDesktopRuntime() ? tauriApi.getCapabilities() : previewApi.getCapabilities()),
-  redetectHardware: () =>
-    isDesktopRuntime() ? tauriApi.redetectHardware() : previewApi.redetectHardware(),
-  pickFiles: () => (isDesktopRuntime() ? tauriApi.pickFiles() : previewApi.pickFiles()),
-  pickOutputDir: () => (isDesktopRuntime() ? tauriApi.pickOutputDir() : previewApi.pickOutputDir()),
-  inspectFiles: (paths) =>
-    isDesktopRuntime() ? tauriApi.inspectFiles(paths) : previewApi.inspectFiles(paths),
-  enqueueFiles: (paths, options) =>
-    isDesktopRuntime() ? tauriApi.enqueueFiles(paths, options) : previewApi.enqueueFiles(paths, options),
-  getJobs: () => (isDesktopRuntime() ? tauriApi.getJobs() : previewApi.getJobs()),
-  startCompression: (jobIds, options) =>
-    isDesktopRuntime()
-      ? tauriApi.startCompression(jobIds, options)
-      : previewApi.startCompression(jobIds, options),
-  cancelAll: () => (isDesktopRuntime() ? tauriApi.cancelAll() : previewApi.cancelAll()),
-  cancelJob: (id) => (isDesktopRuntime() ? tauriApi.cancelJob(id) : previewApi.cancelJob(id)),
-  retryJob: (id, overrides) =>
-    isDesktopRuntime() ? tauriApi.retryJob(id, overrides) : previewApi.retryJob(id, overrides),
-  removeJob: (id) => (isDesktopRuntime() ? tauriApi.removeJob(id) : previewApi.removeJob(id)),
-  clearDone: () => (isDesktopRuntime() ? tauriApi.clearDone() : previewApi.clearDone()),
-  openFile: (filePath) => (isDesktopRuntime() ? tauriApi.openFile(filePath) : previewApi.openFile(filePath)),
-  revealInFolder: (filePath) =>
-    isDesktopRuntime() ? tauriApi.revealInFolder(filePath) : previewApi.revealInFolder(filePath),
-  openFolder: (folderPath) =>
-    isDesktopRuntime() ? tauriApi.openFolder(folderPath) : previewApi.openFolder(folderPath),
-  getSettings: () => (isDesktopRuntime() ? tauriApi.getSettings() : previewApi.getSettings()),
-  saveSettings: (settings) =>
-    isDesktopRuntime() ? tauriApi.saveSettings(settings) : previewApi.saveSettings(settings),
-  onJobUpdate: (cb) => (isDesktopRuntime() ? tauriApi.onJobUpdate(cb) : previewApi.onJobUpdate(cb)),
-  onProgress: (cb) => (isDesktopRuntime() ? tauriApi.onProgress(cb) : previewApi.onProgress(cb)),
-  onBatchState: (cb) => (isDesktopRuntime() ? tauriApi.onBatchState(cb) : previewApi.onBatchState(cb)),
-  onCapabilities: (cb) =>
-    isDesktopRuntime() ? tauriApi.onCapabilities(cb) : previewApi.onCapabilities(cb),
-};
+export const api: Under20MBApi = isDesktopRuntime() ? tauriApi : previewApi;

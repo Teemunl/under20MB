@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Check, Cpu, RefreshCw, Sparkles, X, AlertTriangle } from 'lucide-react';
 import type {
   AdvancedOptions,
@@ -36,7 +36,7 @@ const VENDOR_ENCODER_GROUPS: Array<{ vendor: HwVendor; encoders: EncoderId[] }> 
   { vendor: 'cpu', encoders: ['libx264', 'libx265', 'libsvtav1', 'libvpx-vp9'] },
 ];
 
-export function HardwarePopover({
+export const HardwarePopover = React.memo(function HardwarePopover({
   open,
   onClose,
   capabilities,
@@ -45,18 +45,6 @@ export function HardwarePopover({
   profile,
   advancedOptions,
 }: HardwarePopoverProps): React.ReactElement | null {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const preview = computeActiveEncoderPreview(capabilities, profile, advancedOptions);
@@ -239,4 +227,4 @@ export function HardwarePopover({
       </section>
     </>
   );
-}
+});

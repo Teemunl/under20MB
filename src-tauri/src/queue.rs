@@ -1,5 +1,5 @@
 use crate::compression_planner::{compute_compression_plan, PlanInput};
-use crate::files::{compress_audio, compress_general_file, compress_image};
+use crate::files::{execute_compression, OutcomeStatus};
 use crate::hardware_detector::{
     detect_hardware_capabilities, redetect_hardware_capabilities, DetectOptions,
 };
@@ -7,31 +7,112 @@ use crate::probe::{generate_thumbnail_data_url, probe_file};
 use crate::settings::{default_data_dir, SettingsStore};
 use crate::types::{
     mb_to_decimal_bytes, AdvancedOptions, AppSettings, AppSettingsPatch, BatchState,
-    CompressionOptions, FileCategory, HardwareCapabilities, JobStatus, MediaProbeInfo,
-    ProgressEvent, QueueJob,
+    CompressionOptions, FileCategory, HardwareCapabilities, JobStatus, ProgressEvent, QueueJob,
 };
-use crate::utils::compute_savings;
-use crate::video::{compress_video, VideoCompressRequest, MAX_VIDEO_ATTEMPTS};
+use crate::utils::{classify_file_category, compute_savings};
+use crate::video::MAX_VIDEO_ATTEMPTS;
 use chrono::Utc;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{watch, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{watch, Mutex, Semaphore};
+use tokio::task::JoinSet;
+
+#[derive(Debug, Clone, PartialEq)]
+struct ThrottleSnapshot {
+    status: JobStatus,
+    percent: f64,
+    phase_label: Option<String>,
+    pass: Option<u8>,
+    attempt: Option<u8>,
+    indeterminate: Option<bool>,
+}
+
+impl From<&ProgressEvent> for ThrottleSnapshot {
+    fn from(evt: &ProgressEvent) -> Self {
+        Self {
+            status: evt.status,
+            percent: evt.percent,
+            phase_label: evt.phase_label.clone(),
+            pass: evt.pass,
+            attempt: evt.attempt,
+            indeterminate: evt.indeterminate,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ProgressThrottle {
+    last: Option<(ThrottleSnapshot, Instant)>,
+}
+
+impl ProgressThrottle {
+    pub fn new() -> Self {
+        Self { last: None }
+    }
+
+    pub fn should_emit(&mut self, evt: &ProgressEvent, now: Instant) -> bool {
+        let is_terminal = matches!(
+            evt.status,
+            JobStatus::Completed
+                | JobStatus::Error
+                | JobStatus::Cancelled
+                | JobStatus::Warning
+                | JobStatus::Skipped
+        ) || evt.percent >= 100.0;
+
+        let should = match &self.last {
+            None => true,
+            Some((prev, prev_at)) => {
+                if is_terminal
+                    || prev.status != evt.status
+                    || prev.phase_label != evt.phase_label
+                    || prev.pass != evt.pass
+                    || prev.attempt != evt.attempt
+                    || prev.indeterminate != evt.indeterminate
+                {
+                    true
+                } else {
+                    let elapsed = now.saturating_duration_since(*prev_at);
+                    elapsed >= Duration::from_millis(100)
+                        && ((evt.percent - prev.percent).abs() >= 1.0
+                            || elapsed >= Duration::from_millis(500))
+                }
+            }
+        };
+
+        if should {
+            self.last = Some((ThrottleSnapshot::from(evt), now));
+        }
+        should
+    }
+}
+
+fn apply_compression_options(job: &mut QueueJob, opts: &CompressionOptions) {
+    if let Some(mb) = opts.target_mb {
+        job.target_mb = mb;
+        job.target_bytes = opts.target_bytes.unwrap_or_else(|| mb_to_decimal_bytes(mb));
+    } else if let Some(b) = opts.target_bytes {
+        job.target_bytes = b;
+    }
+    if let Some(prof) = opts.profile {
+        job.profile = prof;
+    }
+    if let Some(ref patch) = opts.advanced {
+        job.advanced.apply_patch(patch.clone());
+    }
+}
+
+fn probe_concurrency(caps: &HardwareCapabilities) -> usize {
+    caps.cpu.threads.clamp(2, 4)
+}
 
 pub trait QueueEventSink: Send + Sync {
     fn on_job_update(&self, job: &QueueJob);
     fn on_progress(&self, event: &ProgressEvent);
     fn on_batch_state(&self, state: &BatchState);
     fn on_capabilities(&self, caps: &HardwareCapabilities);
-}
-
-#[derive(Default)]
-pub struct NoopEventSink;
-impl QueueEventSink for NoopEventSink {
-    fn on_job_update(&self, _job: &QueueJob) {}
-    fn on_progress(&self, _event: &ProgressEvent) {}
-    fn on_batch_state(&self, _state: &BatchState) {}
-    fn on_capabilities(&self, _caps: &HardwareCapabilities) {}
 }
 
 struct QueueState {
@@ -50,6 +131,7 @@ pub struct CompressionQueue {
     settings_store: SettingsStore,
     sink: Arc<dyn QueueEventSink>,
     state: Arc<Mutex<QueueState>>,
+    detect_lock: Arc<Mutex<()>>,
 }
 
 impl CompressionQueue {
@@ -73,6 +155,15 @@ impl CompressionQueue {
                 cancel_senders: HashMap::new(),
                 batch_cancelled: false,
             })),
+            detect_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
+    fn build_detect_options(&self) -> DetectOptions {
+        DetectOptions {
+            cache_dir: Some(self.data_dir.clone()),
+            bundled_bin_dir: self.bundled_bin_dir.clone(),
+            ..Default::default()
         }
     }
 
@@ -83,48 +174,34 @@ impl CompressionQueue {
         });
     }
 
-    pub fn get_settings(&self) -> AppSettings {
-        self.settings_store.load()
+    pub async fn get_settings(&self) -> AppSettings {
+        self.settings_store.load().await
     }
 
-    pub fn save_settings(&self, patch: AppSettingsPatch) -> AppSettings {
-        self.settings_store.apply_and_save(patch)
+    pub async fn save_settings(&self, patch: AppSettingsPatch) -> AppSettings {
+        self.settings_store.apply_and_save(patch).await
     }
 
     pub async fn get_capabilities(&self) -> HardwareCapabilities {
         if let Some(caps) = self.state.lock().await.capabilities.clone() {
             return caps;
         }
-        let caps = detect_hardware_capabilities(DetectOptions {
-            cache_dir: Some(self.data_dir.clone()),
-            bundled_bin_dir: self.bundled_bin_dir.clone(),
-            ..Default::default()
-        })
-        .await;
+        let _detect_guard = self.detect_lock.lock().await;
+        if let Some(caps) = self.state.lock().await.capabilities.clone() {
+            return caps;
+        }
+        let caps = detect_hardware_capabilities(self.build_detect_options()).await;
         self.state.lock().await.capabilities = Some(caps.clone());
         self.sink.on_capabilities(&caps);
         caps
     }
 
     pub async fn redetect_hardware(&self) -> HardwareCapabilities {
-        let caps = redetect_hardware_capabilities(DetectOptions {
-            cache_dir: Some(self.data_dir.clone()),
-            bundled_bin_dir: self.bundled_bin_dir.clone(),
-            ..Default::default()
-        })
-        .await;
+        let _detect_guard = self.detect_lock.lock().await;
+        let caps = redetect_hardware_capabilities(self.build_detect_options()).await;
         self.state.lock().await.capabilities = Some(caps.clone());
         self.sink.on_capabilities(&caps);
         caps
-    }
-
-    pub async fn inspect_files(&self, paths: Vec<String>) -> Vec<MediaProbeInfo> {
-        let caps = self.get_capabilities().await;
-        let mut results = Vec::with_capacity(paths.len());
-        for p in paths {
-            results.push(probe_file(&p, &caps.ffprobe_path).await);
-        }
-        results
     }
 
     pub async fn get_jobs(&self) -> Vec<QueueJob> {
@@ -222,7 +299,7 @@ impl CompressionQueue {
         paths: Vec<String>,
         options: Option<CompressionOptions>,
     ) -> Vec<QueueJob> {
-        let settings = self.get_settings();
+        let settings = self.get_settings().await;
         let caps = self.get_capabilities().await;
         let target_mb = options
             .as_ref()
@@ -241,79 +318,120 @@ impl CompressionQueue {
             advanced.apply_patch(patch);
         }
 
-        let mut added = Vec::new();
-        for p in paths {
-            let media = probe_file(&p, &caps.ffprobe_path).await;
-            let plan = compute_compression_plan(&PlanInput {
-                capabilities: &caps,
-                media: &media,
-                target_bytes,
-                profile,
-                advanced: &advanced,
-            });
-            let thumb = generate_thumbnail_data_url(
-                &p,
-                media.category,
-                &caps.ffmpeg_path,
-                media.duration_sec,
-            )
-            .await;
+        let sem = Arc::new(Semaphore::new(probe_concurrency(&caps)));
+        let caps_arc = Arc::new(caps);
+        let advanced_arc = Arc::new(advanced);
+        let mut set: JoinSet<(usize, QueueJob)> = JoinSet::new();
 
-            let id = uuid::Uuid::new_v4().to_string();
-            let category = media.category;
-            let job = QueueJob {
-                id: id.clone(),
-                input_path: p,
-                file_name: media.file_name.clone(),
-                category,
-                original_size_bytes: media.size_bytes,
-                output_path: None,
-                output_size_bytes: None,
-                saved_bytes: None,
-                saved_percent: None,
-                under_target: None,
-                status: JobStatus::Queued,
-                target_bytes,
-                target_mb,
-                profile,
-                advanced: advanced.clone(),
-                media: Some(media),
-                encoder_reason: Some(plan.encoder_selection.reason.clone()),
-                compatibility_note: plan.encoder_selection.compatibility_note.clone(),
-                plan: Some(plan),
-                progress: ProgressEvent {
-                    job_id: id,
-                    status: JobStatus::Queued,
-                    percent: 0.0,
-                    indeterminate: None,
-                    pass: None,
-                    total_passes: None,
-                    attempt: None,
-                    max_attempts: None,
-                    speed: None,
-                    eta_sec: None,
-                    current_out_bytes: None,
-                    phase_label: Some("Queued".to_string()),
-                },
-                attempt: 0,
-                max_attempts: if category == FileCategory::Video {
-                    MAX_VIDEO_ATTEMPTS
+        for (idx, p) in paths.into_iter().enumerate() {
+            let sem_c = Arc::clone(&sem);
+            let caps_c = Arc::clone(&caps_arc);
+            let adv_c = Arc::clone(&advanced_arc);
+            set.spawn(async move {
+                let _permit = sem_c.acquire_owned().await.ok();
+                let category_hint = classify_file_category(Path::new(&p));
+                let (media, thumb) = if category_hint == FileCategory::Image {
+                    tokio::join!(
+                        probe_file(&p, &caps_c.ffprobe_path),
+                        generate_thumbnail_data_url(
+                            &p,
+                            FileCategory::Image,
+                            &caps_c.ffmpeg_path,
+                            None,
+                        )
+                    )
                 } else {
-                    2
-                },
-                encoder_used: None,
-                thumbnail_data_url: thumb,
-                warning_message: None,
-                error_message: None,
-                ffmpeg_stderr: None,
-                created_at: Utc::now().to_rfc3339(),
-                started_at: None,
-                completed_at: None,
-            };
+                    let m = probe_file(&p, &caps_c.ffprobe_path).await;
+                    let t = generate_thumbnail_data_url(
+                        &p,
+                        m.category,
+                        &caps_c.ffmpeg_path,
+                        m.duration_sec,
+                    )
+                    .await;
+                    (m, t)
+                };
 
-            self.state.lock().await.jobs.push(job.clone());
-            self.sink.on_job_update(&job);
-            added.push(job);
+                let plan = compute_compression_plan(&PlanInput {
+                    capabilities: &caps_c,
+                    media: &media,
+                    target_bytes,
+                    profile,
+                    advanced: &adv_c,
+                });
+
+                let id = uuid::Uuid::new_v4().to_string();
+                let category = media.category;
+                let job = QueueJob {
+                    id: id.clone(),
+                    input_path: p,
+                    file_name: media.file_name.clone(),
+                    category,
+                    original_size_bytes: media.size_bytes,
+                    output_path: None,
+                    output_size_bytes: None,
+                    saved_bytes: None,
+                    saved_percent: None,
+                    under_target: None,
+                    status: JobStatus::Queued,
+                    target_bytes,
+                    target_mb,
+                    profile,
+                    advanced: (*adv_c).clone(),
+                    media: Some(media),
+                    encoder_reason: Some(plan.encoder_selection.reason.clone()),
+                    compatibility_note: plan.encoder_selection.compatibility_note.clone(),
+                    plan: Some(plan),
+                    progress: ProgressEvent {
+                        job_id: id,
+                        status: JobStatus::Queued,
+                        percent: 0.0,
+                        indeterminate: None,
+                        pass: None,
+                        total_passes: None,
+                        attempt: None,
+                        max_attempts: None,
+                        speed: None,
+                        eta_sec: None,
+                        current_out_bytes: None,
+                        phase_label: Some("Queued".to_string()),
+                    },
+                    attempt: 0,
+                    max_attempts: if category == FileCategory::Video {
+                        MAX_VIDEO_ATTEMPTS
+                    } else {
+                        2
+                    },
+                    encoder_used: None,
+                    thumbnail_data_url: thumb,
+                    warning_message: None,
+                    error_message: None,
+                    ffmpeg_stderr: None,
+                    created_at: Utc::now().to_rfc3339(),
+                    started_at: None,
+                    completed_at: None,
+                };
+                (idx, job)
+            });
+        }
+
+        let mut indexed = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok(item) = res {
+                indexed.push(item);
+            }
+        }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        let added: Vec<QueueJob> = indexed.into_iter().map(|(_, job)| job).collect();
+
+        if !added.is_empty() {
+            {
+                let mut st = self.state.lock().await;
+                st.jobs.extend(added.iter().cloned());
+            }
+            for job in &added {
+                self.sink.on_job_update(job);
+            }
         }
 
         self.emit_batch_state().await;
@@ -328,10 +446,6 @@ impl CompressionQueue {
         let should_spawn = {
             let mut st = self.state.lock().await;
             if let Some(opts) = &options {
-                let target_mb = opts.target_mb;
-                let target_bytes = opts.target_bytes;
-                let profile = opts.profile;
-                let adv_patch = opts.advanced.clone();
                 for job in &mut st.jobs {
                     if job.status != JobStatus::Queued {
                         continue;
@@ -341,18 +455,7 @@ impl CompressionQueue {
                             continue;
                         }
                     }
-                    if let Some(mb) = target_mb {
-                        job.target_mb = mb;
-                        job.target_bytes = target_bytes.unwrap_or_else(|| mb_to_decimal_bytes(mb));
-                    } else if let Some(b) = target_bytes {
-                        job.target_bytes = b;
-                    }
-                    if let Some(prof) = profile {
-                        job.profile = prof;
-                    }
-                    if let Some(ref patch) = adv_patch {
-                        job.advanced.apply_patch(patch.clone());
-                    }
+                    apply_compression_options(job, opts);
                 }
             }
 
@@ -442,49 +545,17 @@ impl CompressionQueue {
         };
         job.media = Some(media.clone());
 
-        let plan = compute_compression_plan(&PlanInput {
-            capabilities: &caps,
-            media: &media,
-            target_bytes: job.target_bytes,
-            profile: job.profile,
-            advanced: &job.advanced,
-        });
-        job.plan = Some(plan.clone());
-        job.encoder_reason = Some(plan.encoder_selection.reason.clone());
-        job.compatibility_note = plan.encoder_selection.compatibility_note.clone();
-
-        // Skip if already strictly under target limit
-        if let Some(ref reason) = plan.skip_reason {
-            job.status = JobStatus::Skipped;
-            job.output_path = Some(job.input_path.clone());
-            job.output_size_bytes = Some(media.size_bytes);
-            job.saved_bytes = Some(0);
-            job.saved_percent = Some(0.0);
-            job.under_target = Some(true);
-            job.warning_message = Some(reason.clone());
-            job.progress.status = JobStatus::Skipped;
-            job.progress.percent = 100.0;
-            job.progress.phase_label = Some("Already under limit".to_string());
-            job.completed_at = Some(Utc::now().to_rfc3339());
-            return job;
-        }
-
-        if media.category != FileCategory::Other
-            && media.category != FileCategory::Archive
-            && (!caps.ffmpeg_available || !caps.ffprobe_available)
-        {
-            job.status = JobStatus::Error;
-            job.error_message = Some(
-                "FFmpeg / ffprobe not found. Install FFmpeg or use the packaged MSI installer."
-                    .to_string(),
-            );
-            job.completed_at = Some(Utc::now().to_rfc3339());
-            return job;
-        }
-
         let state_ref = Arc::clone(&self.state);
         let sink_ref = Arc::clone(&self.sink);
+        let throttle = Arc::new(std::sync::Mutex::new(ProgressThrottle::new()));
         let on_progress: Arc<dyn Fn(ProgressEvent) + Send + Sync> = Arc::new(move |evt| {
+            let emit = {
+                let mut guard = throttle.lock().unwrap_or_else(|e| e.into_inner());
+                guard.should_emit(&evt, Instant::now())
+            };
+            if !emit {
+                return;
+            }
             // Update stored job progress best-effort without blocking async threads
             if let Ok(mut st) = state_ref.try_lock() {
                 if let Some(slot) = st.jobs.iter_mut().find(|j| j.id == evt.job_id) {
@@ -498,141 +569,50 @@ impl CompressionQueue {
             sink_ref.on_progress(&evt);
         });
 
-        match media.category {
-            FileCategory::Video => {
-                let res = compress_video(VideoCompressRequest {
-                    job_id: &job.id,
-                    input_path: &job.input_path,
-                    media: &media,
-                    target_bytes: job.target_bytes,
-                    profile: job.profile,
-                    advanced: &job.advanced,
-                    capabilities: &caps,
-                    cancel: cancel_rx,
-                    on_progress,
-                })
-                .await;
-                job.attempt = res.attempt;
-                job.plan = Some(res.plan);
-                job.encoder_used = Some(res.encoder_used.as_str().to_string());
-                job.encoder_reason = Some(res.encoder_reason);
-                job.compatibility_note = res.compatibility_note;
-                job.ffmpeg_stderr = res.ffmpeg_stderr;
-                job.warning_message = res.warning_message;
-                if res.aborted {
-                    job.status = JobStatus::Cancelled;
-                    job.error_message = Some("Cancelled".to_string());
-                    job.progress.phase_label = Some("Cancelled".to_string());
-                } else if res.success && res.under_target {
-                    let out_bytes = res.output_size_bytes;
-                    let (saved, pct) = compute_savings(job.original_size_bytes, out_bytes);
-                    job.status = JobStatus::Completed;
-                    job.output_path = res.output_path.map(|p| p.to_string_lossy().to_string());
-                    job.output_size_bytes = Some(out_bytes);
-                    job.saved_bytes = Some(saved);
-                    job.saved_percent = Some(pct);
-                    job.under_target = Some(true);
-                    job.progress.status = JobStatus::Completed;
-                    job.progress.percent = 100.0;
-                    job.progress.phase_label = Some("Done".to_string());
-                } else {
-                    job.status = JobStatus::Error;
-                    job.output_size_bytes = (res.output_size_bytes > 0).then_some(res.output_size_bytes);
-                    job.under_target = Some(false);
-                    job.error_message = res.error_message;
-                    job.progress.status = JobStatus::Error;
-                    job.progress.phase_label = Some("Failed".to_string());
-                }
-            }
-            FileCategory::Image => {
-                let res = compress_image(
-                    &job.id,
-                    &job.input_path,
-                    &media,
-                    job.target_bytes,
-                    job.profile,
-                    &job.advanced,
-                    &caps,
-                    cancel_rx,
-                    on_progress,
-                )
-                .await;
-                Self::apply_file_result(&mut job, res);
-            }
-            FileCategory::Audio => {
-                let res = compress_audio(
-                    &job.id,
-                    &job.input_path,
-                    &media,
-                    job.target_bytes,
-                    job.profile,
-                    &job.advanced,
-                    &caps,
-                    cancel_rx,
-                    on_progress,
-                )
-                .await;
-                Self::apply_file_result(&mut job, res);
-            }
-            FileCategory::Archive | FileCategory::Other => {
-                let res = compress_general_file(
-                    &job.id,
-                    &job.input_path,
-                    job.target_bytes,
-                    &job.advanced,
-                    cancel_rx,
-                    on_progress,
-                )
-                .await;
-                Self::apply_file_result(&mut job, res);
-            }
-        }
+        let outcome = execute_compression(
+            &job.id,
+            &job.input_path,
+            &media,
+            job.target_bytes,
+            job.profile,
+            &job.advanced,
+            &caps,
+            cancel_rx,
+            on_progress,
+        )
+        .await;
 
+        job.plan = Some(outcome.plan);
+        if let Some(att) = outcome.attempt {
+            job.attempt = att;
+        }
+        job.encoder_used = outcome.encoder_used;
+        if outcome.encoder_reason.is_some() {
+            job.encoder_reason = outcome.encoder_reason;
+        }
+        job.compatibility_note = outcome.compatibility_note;
+        job.output_path = outcome.output_path;
+        job.output_size_bytes = outcome.output_size_bytes;
+        job.saved_bytes = outcome.saved_bytes;
+        job.saved_percent = outcome.saved_percent;
+        job.warning_message = outcome.warning_message;
+        job.error_message = outcome.error_message;
+        job.ffmpeg_stderr = outcome.ffmpeg_stderr;
+
+        let (status, phase, pct, under_target) = match outcome.status {
+            OutcomeStatus::Completed => (JobStatus::Completed, "Done", 100.0, Some(true)),
+            OutcomeStatus::Skipped => (JobStatus::Skipped, "Already under limit", 100.0, Some(true)),
+            OutcomeStatus::Warning => (JobStatus::Warning, "Over limit", 100.0, Some(false)),
+            OutcomeStatus::Cancelled => (JobStatus::Cancelled, "Cancelled", job.progress.percent, None),
+            OutcomeStatus::Error => (JobStatus::Error, "Failed", job.progress.percent, Some(false)),
+        };
+        job.status = status;
+        job.progress.status = status;
+        job.progress.percent = pct;
+        job.progress.phase_label = Some(phase.to_string());
+        job.under_target = under_target;
         job.completed_at = Some(Utc::now().to_rfc3339());
         job
-    }
-
-    fn apply_file_result(job: &mut QueueJob, res: crate::files::FileCompressResult) {
-        job.encoder_used = Some(res.encoder_used);
-        if !res.encoder_reason.is_empty() {
-            job.encoder_reason = Some(res.encoder_reason);
-        }
-        job.ffmpeg_stderr = res.ffmpeg_stderr;
-        job.warning_message = res.warning_message;
-        if res.aborted {
-            job.status = JobStatus::Cancelled;
-            job.error_message = Some("Cancelled".to_string());
-            job.progress.status = JobStatus::Cancelled;
-            job.progress.phase_label = Some("Cancelled".to_string());
-        } else if res.success && res.under_target {
-            let (saved, pct) = compute_savings(job.original_size_bytes, res.output_size_bytes);
-            job.status = JobStatus::Completed;
-            job.output_path = res.output_path.map(|p| p.to_string_lossy().to_string());
-            job.output_size_bytes = Some(res.output_size_bytes);
-            job.saved_bytes = Some(saved);
-            job.saved_percent = Some(pct);
-            job.under_target = Some(true);
-            job.progress.status = JobStatus::Completed;
-            job.progress.percent = 100.0;
-            job.progress.phase_label = Some("Done".to_string());
-        } else if res.warning {
-            let (saved, pct) = compute_savings(job.original_size_bytes, res.output_size_bytes);
-            job.status = JobStatus::Warning;
-            job.output_size_bytes = (res.output_size_bytes > 0).then_some(res.output_size_bytes);
-            job.saved_bytes = Some(saved);
-            job.saved_percent = Some(pct);
-            job.under_target = Some(false);
-            job.progress.status = JobStatus::Warning;
-            job.progress.percent = 100.0;
-            job.progress.phase_label = Some("Over limit".to_string());
-        } else {
-            job.status = JobStatus::Error;
-            job.output_size_bytes = (res.output_size_bytes > 0).then_some(res.output_size_bytes);
-            job.under_target = Some(false);
-            job.error_message = res.error_message;
-            job.progress.status = JobStatus::Error;
-            job.progress.phase_label = Some("Failed".to_string());
-        }
     }
 
     pub async fn cancel_all(&self) {
@@ -669,18 +649,7 @@ impl CompressionQueue {
             let mut st = self.state.lock().await;
             let job = st.jobs.iter_mut().find(|j| j.id == id)?;
             if let Some(opts) = overrides {
-                if let Some(mb) = opts.target_mb {
-                    job.target_mb = mb;
-                    job.target_bytes = opts.target_bytes.unwrap_or_else(|| mb_to_decimal_bytes(mb));
-                } else if let Some(b) = opts.target_bytes {
-                    job.target_bytes = b;
-                }
-                if let Some(prof) = opts.profile {
-                    job.profile = prof;
-                }
-                if let Some(patch) = opts.advanced {
-                    job.advanced.apply_patch(patch);
-                }
+                apply_compression_options(job, &opts);
             }
             job.status = JobStatus::Queued;
             job.error_message = None;

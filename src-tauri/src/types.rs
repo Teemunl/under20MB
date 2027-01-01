@@ -11,47 +11,32 @@ pub enum FileCategory {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CompressionProfile {
+    #[default]
     Discord,
     Quality,
     Gpu,
 }
 
-impl Default for CompressionProfile {
-    fn default() -> Self {
-        Self::Discord
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
+    #[default]
     System,
     Light,
     Dark,
 }
 
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::System
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColorPalette {
+    #[default]
     Blurple,
     Teal,
     Terracotta,
     Sage,
-}
-
-impl Default for ColorPalette {
-    fn default() -> Self {
-        Self::Blurple
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -76,6 +61,19 @@ pub enum GpuVendor {
     Unknown,
 }
 
+impl GpuVendor {
+    pub fn matches_hw(self, hw: HwVendor) -> bool {
+        matches!(
+            (self, hw),
+            (Self::Nvidia, HwVendor::Nvidia)
+                | (Self::Amd, HwVendor::Amd)
+                | (Self::Intel, HwVendor::Intel)
+                | (Self::Apple, HwVendor::Apple)
+                | (Self::Vaapi, HwVendor::Vaapi)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConcreteCodecFamily {
@@ -85,9 +83,10 @@ pub enum ConcreteCodecFamily {
     Vp9,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageOutputFormat {
+    #[default]
     Auto,
     Webp,
     Jpeg,
@@ -95,25 +94,14 @@ pub enum ImageOutputFormat {
     Jxl,
 }
 
-impl Default for ImageOutputFormat {
-    fn default() -> Self {
-        Self::Auto
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArchiveFormat {
+    #[default]
     Zip,
     Gzip,
     #[serde(rename = "7z")]
     SevenZ,
-}
-
-impl Default for ArchiveFormat {
-    fn default() -> Self {
-        Self::Zip
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -243,7 +231,6 @@ pub const ALL_ENCODER_IDS: &[EncoderId] = &[
 pub enum AudioEncoderId {
     Aac,
     Libopus,
-    Libmp3lame,
     None,
 }
 
@@ -252,7 +239,6 @@ impl AudioEncoderId {
         match self {
             Self::Aac => "aac",
             Self::Libopus => "libopus",
-            Self::Libmp3lame => "libmp3lame",
             Self::None => "none",
         }
     }
@@ -416,6 +402,16 @@ pub struct MediaProbeInfo {
     pub is_animated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_space: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_transfer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_primaries: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_range: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_hdr: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -549,6 +545,8 @@ pub struct CompressionPlan {
     pub low_quality_warning: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_copy: Option<bool>,
     pub warnings: Vec<String>,
 }
 

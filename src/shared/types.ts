@@ -36,7 +36,7 @@ export type EncoderId =
   | 'libsvtav1'
   | 'libvpx-vp9';
 
-export type AudioEncoderId = 'aac' | 'libopus' | 'libmp3lame' | 'none';
+export type AudioEncoderId = 'aac' | 'libopus' | 'none';
 
 export const ALL_ENCODER_IDS: readonly EncoderId[] = [
   'h264_nvenc',
@@ -142,6 +142,11 @@ export interface MediaProbeInfo {
   hasAlpha?: boolean;
   isAnimated?: boolean;
   formatName?: string;
+  colorSpace?: string;
+  colorTransfer?: string;
+  colorPrimaries?: string;
+  colorRange?: string;
+  isHdr?: boolean;
 }
 
 export interface AdvancedOptions {
@@ -181,6 +186,7 @@ export interface CompressionPlan {
   scaleFilter?: string;
   lowQualityWarning?: boolean;
   skipReason?: string;
+  audioCopy?: boolean;
   warnings: string[];
 }
 
@@ -298,7 +304,6 @@ export const IPC_CHANNELS = {
   REDETECT_HARDWARE: 'redetect_hardware',
   PICK_FILES: 'pick_files',
   PICK_OUTPUT_DIR: 'pick_output_dir',
-  INSPECT_FILES: 'inspect_files',
   ENQUEUE_FILES: 'enqueue_files',
   GET_JOBS: 'get_jobs',
   START_COMPRESSION: 'start_compression',
@@ -323,7 +328,6 @@ export interface Under20MBApi {
   redetectHardware(): Promise<HardwareCapabilities>;
   pickFiles(): Promise<string[]>;
   pickOutputDir(): Promise<string | null>;
-  inspectFiles(paths: string[]): Promise<MediaProbeInfo[]>;
   enqueueFiles(paths: string[], options?: Partial<CompressionOptions>): Promise<QueueJob[]>;
   getJobs(): Promise<QueueJob[]>;
   startCompression(jobIds?: string[], options?: Partial<CompressionOptions>): Promise<void>;

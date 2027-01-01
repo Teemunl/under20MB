@@ -1,10 +1,12 @@
 import React from 'react';
 import { Check, FolderOpen, Plus, Sparkles, Square, Trash2 } from 'lucide-react';
-import type { BatchState, QueueJob } from '../../shared/types';
-import { formatBytesCompact, formatEta, isJobFinishedStatus } from '../utils/format';
+import type { BatchState } from '../../shared/types';
+import { formatBytesCompact, formatEta } from '../utils/format';
 
 interface FloatingToolbarProps {
-  jobs: QueueJob[];
+  totalJobs: number;
+  runnableCount: number;
+  finishedCount: number;
   batch: BatchState;
   onStartCompression: () => void;
   onCancelAll: () => void;
@@ -14,8 +16,10 @@ interface FloatingToolbarProps {
   canOpenOutputFolder: boolean;
 }
 
-export function FloatingToolbar({
-  jobs,
+export const FloatingToolbar = React.memo(function FloatingToolbar({
+  totalJobs,
+  runnableCount,
+  finishedCount,
   batch,
   onStartCompression,
   onCancelAll,
@@ -24,13 +28,9 @@ export function FloatingToolbar({
   onBrowseFiles,
   canOpenOutputFolder,
 }: FloatingToolbarProps): React.ReactElement | null {
-  if (jobs.length === 0) return null;
+  if (totalJobs === 0) return null;
 
-  const runnableCount = jobs.filter(
-    (j) => j.status === 'queued' || j.status === 'cancelled',
-  ).length;
-  const finishedCount = jobs.filter((j) => isJobFinishedStatus(j.status)).length;
-  const allDone = !batch.running && runnableCount === 0 && finishedCount === jobs.length;
+  const allDone = !batch.running && runnableCount === 0 && finishedCount === totalJobs;
   const successCount = batch.completedJobs;
 
   const renderPrimaryStats = () => {
@@ -71,7 +71,7 @@ export function FloatingToolbar({
     }
 
     return {
-      primary: `${jobs.length} ${jobs.length === 1 ? 'file' : 'files'} · ${formatBytesCompact(batch.totalInputBytes)} total`,
+      primary: `${totalJobs} ${totalJobs === 1 ? 'file' : 'files'} · ${formatBytesCompact(batch.totalInputBytes)} total`,
       secondary:
         finishedCount > 0
           ? `${runnableCount} queued · ${finishedCount} finished`
@@ -153,4 +153,4 @@ export function FloatingToolbar({
       </div>
     </div>
   );
-}
+});

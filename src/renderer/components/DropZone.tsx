@@ -9,7 +9,7 @@ interface DropZoneProps {
   onDropFiles: (files: FileList) => void;
 }
 
-export function DropZone({
+export const DropZone = React.memo(function DropZone({
   compact,
   targetMB,
   disabled,
@@ -110,4 +110,4 @@ export function DropZone({
       </div>
     </div>
   );
-}
+});

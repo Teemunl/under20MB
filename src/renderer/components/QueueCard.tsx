@@ -39,22 +39,22 @@ interface QueueCardProps {
   onRevealInFolder: (filePath: string) => void;
 }
 
-function CategoryIcon({ category }: { category: FileCategory }): React.ReactElement {
-  switch (category) {
-    case 'video':
-      return <Film size={22} />;
-    case 'image':
-      return <ImageIcon size={22} />;
-    case 'audio':
-      return <FileAudio size={22} />;
-    case 'archive':
-      return <Archive size={22} />;
-    default:
-      return <FileIcon size={22} />;
-  }
-}
+const CATEGORY_ICONS: Record<FileCategory, React.ComponentType<{ size?: number }>> = {
+  video: Film,
+  image: ImageIcon,
+  audio: FileAudio,
+  archive: Archive,
+  other: FileIcon,
+};
 
-export function QueueCard({
+const CARD_STATE_CLASS: Partial<Record<QueueJob['status'], string>> = {
+  completed: ' is-completed',
+  skipped: ' is-completed',
+  warning: ' is-warning',
+  error: ' is-error',
+};
+
+export const QueueCard = React.memo(function QueueCard({
   job,
   onCancel,
   onRetry,
@@ -176,15 +176,8 @@ export function QueueCard({
     }
   };
 
-  const cardStateClass = active
-    ? ' is-active'
-    : job.status === 'completed' || job.status === 'skipped'
-      ? ' is-completed'
-      : job.status === 'warning'
-        ? ' is-warning'
-        : job.status === 'error'
-          ? ' is-error'
-          : '';
+  const cardStateClass = active ? ' is-active' : (CARD_STATE_CLASS[job.status] ?? '');
+  const MediaIcon = CATEGORY_ICONS[job.category];
 
   const savedPercent =
     job.savedPercent != null
@@ -201,7 +194,7 @@ export function QueueCard({
           {job.thumbnailDataUrl ? (
             <img className="queue-thumb-img" src={job.thumbnailDataUrl} alt="" />
           ) : (
-            <CategoryIcon category={job.category} />
+            <MediaIcon size={22} />
           )}
           <span className="queue-ext-badge">{ext}</span>
         </div>
@@ -415,4 +408,4 @@ export function QueueCard({
       )}
     </article>
   );
-}
+});

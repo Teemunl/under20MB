@@ -81,38 +81,52 @@ export function getOsLabel(os: string, arch: string): string {
   return `${map[os] ?? os} (${arch})`;
 }
 
+const VENDOR_BADGES: Record<HwVendor, string> = {
+  nvidia: 'NVENC',
+  amd: 'AMF',
+  intel: 'QSV',
+  apple: 'VideoToolbox',
+  vaapi: 'VA-API',
+  cpu: 'CPU',
+};
+
+const VENDOR_NAMES: Record<HwVendor, string> = {
+  nvidia: 'NVIDIA NVENC',
+  amd: 'AMD AMF',
+  intel: 'Intel QSV',
+  apple: 'Apple VideoToolbox',
+  vaapi: 'Linux VA-API',
+  cpu: 'Software CPU',
+};
+
+const CODEC_FAMILY_LABELS: Record<ConcreteCodecFamily, string> = {
+  h264: 'H.264',
+  hevc: 'HEVC',
+  av1: 'AV1',
+  vp9: 'VP9',
+};
+
+const HW_ENCODERS_BY_FAMILY: Record<ConcreteCodecFamily, EncoderId[]> = {
+  h264: ['h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_videotoolbox', 'h264_vaapi'],
+  hevc: ['hevc_nvenc', 'hevc_amf', 'hevc_qsv', 'hevc_videotoolbox', 'hevc_vaapi'],
+  av1: ['av1_nvenc', 'av1_amf', 'av1_qsv', 'av1_vaapi'],
+  vp9: [],
+};
+
+export function getNextRadioIndex(key: string, currentIdx: number, total: number): number | null {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (currentIdx + 1) % total;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (currentIdx - 1 + total) % total;
+  if (key === 'Home') return 0;
+  if (key === 'End') return total - 1;
+  return null;
+}
+
 export function getVendorBadge(vendor: HwVendor): string {
-  switch (vendor) {
-    case 'nvidia':
-      return 'NVENC';
-    case 'amd':
-      return 'AMF';
-    case 'intel':
-      return 'QSV';
-    case 'apple':
-      return 'VideoToolbox';
-    case 'vaapi':
-      return 'VA-API';
-    default:
-      return 'CPU';
-  }
+  return VENDOR_BADGES[vendor] ?? 'CPU';
 }
 
 export function getVendorName(vendor: HwVendor): string {
-  switch (vendor) {
-    case 'nvidia':
-      return 'NVIDIA NVENC';
-    case 'amd':
-      return 'AMD AMF';
-    case 'intel':
-      return 'Intel QSV';
-    case 'apple':
-      return 'Apple VideoToolbox';
-    case 'vaapi':
-      return 'Linux VA-API';
-    default:
-      return 'Software CPU';
-  }
+  return VENDOR_NAMES[vendor] ?? 'Software CPU';
 }
 
 export function getShortGpuLabel(caps: HardwareCapabilities | null): string {
@@ -163,16 +177,7 @@ export function getEncoderDisplayName(id: string): string {
 }
 
 export function getCodecFamilyLabel(family: ConcreteCodecFamily): string {
-  switch (family) {
-    case 'h264':
-      return 'H.264';
-    case 'hevc':
-      return 'HEVC';
-    case 'av1':
-      return 'AV1';
-    case 'vp9':
-      return 'VP9';
-  }
+  return CODEC_FAMILY_LABELS[family];
 }
 
 export interface ActiveEncoderPreview {
@@ -224,13 +229,17 @@ export function computeActiveEncoderPreview(
         };
       }
     } else if (override === 'h264' || override === 'hevc' || override === 'av1' || override === 'vp9') {
-      const familyMap: Record<ConcreteCodecFamily, EncoderId[]> = {
-        h264: ['h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_videotoolbox', 'h264_vaapi', 'libx264'],
-        hevc: ['hevc_nvenc', 'hevc_amf', 'hevc_qsv', 'hevc_videotoolbox', 'hevc_vaapi', 'libx265'],
-        av1: ['av1_nvenc', 'av1_amf', 'av1_qsv', 'av1_vaapi', 'libsvtav1'],
-        vp9: ['libvpx-vp9'],
+      const cpuFallback: Partial<Record<ConcreteCodecFamily, EncoderId>> = {
+        h264: 'libx264',
+        hevc: 'libx265',
+        av1: 'libsvtav1',
+        vp9: 'libvpx-vp9',
       };
-      const picked = firstAvailable(caps, familyMap[override]);
+      const candidates = [
+        ...HW_ENCODERS_BY_FAMILY[override],
+        ...(cpuFallback[override] ? [cpuFallback[override]!] : []),
+      ];
+      const picked = firstAvailable(caps, candidates);
       if (picked) {
         const isCpu = caps.encoders[picked]?.vendor === 'cpu';
         return {
@@ -252,13 +261,7 @@ export function computeActiveEncoderPreview(
 
   if (profile === 'discord') {
     if (threads < 4) {
-      const hwH264 = firstAvailable(caps, [
-        'h264_nvenc',
-        'h264_amf',
-        'h264_qsv',
-        'h264_videotoolbox',
-        'h264_vaapi',
-      ]);
+      const hwH264 = firstAvailable(caps, HW_ENCODERS_BY_FAMILY.h264);
       if (hwH264) {
         return {
           encoder: hwH264,
@@ -301,21 +304,9 @@ export function computeActiveEncoderPreview(
   }
 
   // Fast GPU profile
-  const hwH264 = firstAvailable(caps, [
-    'h264_nvenc',
-    'h264_amf',
-    'h264_qsv',
-    'h264_videotoolbox',
-    'h264_vaapi',
-  ]);
-  const hwAv1 = firstAvailable(caps, ['av1_nvenc', 'av1_amf', 'av1_qsv', 'av1_vaapi']);
-  const hwHevc = firstAvailable(caps, [
-    'hevc_nvenc',
-    'hevc_amf',
-    'hevc_qsv',
-    'hevc_videotoolbox',
-    'hevc_vaapi',
-  ]);
+  const hwH264 = firstAvailable(caps, HW_ENCODERS_BY_FAMILY.h264);
+  const hwAv1 = firstAvailable(caps, HW_ENCODERS_BY_FAMILY.av1);
+  const hwHevc = firstAvailable(caps, HW_ENCODERS_BY_FAMILY.hevc);
 
   if (hwH264) {
     return {
@@ -349,17 +340,10 @@ export function computeActiveEncoderPreview(
 
 export function countCustomAdvancedOverrides(advanced: AdvancedOptions): number {
   let count = 0;
-  if (advanced.codecOverride !== DEFAULT_ADVANCED_OPTIONS.codecOverride) count++;
-  if (advanced.maxHeight !== DEFAULT_ADVANCED_OPTIONS.maxHeight) count++;
-  if (advanced.maxFps !== DEFAULT_ADVANCED_OPTIONS.maxFps) count++;
-  if (advanced.maxAudioKbps !== DEFAULT_ADVANCED_OPTIONS.maxAudioKbps) count++;
-  if (advanced.stripMetadata !== DEFAULT_ADVANCED_OPTIONS.stripMetadata) count++;
-  if (advanced.outputDir !== DEFAULT_ADVANCED_OPTIONS.outputDir) count++;
-  if (advanced.outputSuffix.trim() !== DEFAULT_ADVANCED_OPTIONS.outputSuffix) count++;
-  if (advanced.imageFormat !== DEFAULT_ADVANCED_OPTIONS.imageFormat) count++;
-  if (advanced.archiveFormat !== DEFAULT_ADVANCED_OPTIONS.archiveFormat) count++;
-  if (advanced.strictAppleCompat !== DEFAULT_ADVANCED_OPTIONS.strictAppleCompat) count++;
-  if (advanced.allowSkipIfUnderLimit !== DEFAULT_ADVANCED_OPTIONS.allowSkipIfUnderLimit) count++;
+  for (const key of Object.keys(DEFAULT_ADVANCED_OPTIONS) as Array<keyof AdvancedOptions>) {
+    const val = key === 'outputSuffix' ? advanced[key].trim() : advanced[key];
+    if (val !== DEFAULT_ADVANCED_OPTIONS[key]) count++;
+  }
   return count;
 }
 

@@ -1,9 +1,7 @@
 # under20MB
 
 <p>
-  <img src="build/icon.png" alt="under20MB logo" height="240" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshot-main.png" alt="under20MB v2.0 interface" height="240" />
+  <img src="src-tauri/icons/icon.png" alt="under20MB logo" height="200" />
 </p>
 
 <p>
@@ -16,7 +14,7 @@
 
 **Fast, smart video, image, audio, and file compressor targeting Discord upload limits — strictly under 20 MB.**
 
-`under20MB` pairs a **Material 3 Expressive** desktop app (**Tauri v2 + React + TypeScript**) with a native **Rust** compression engine, a standalone CLI (`under20mb-cli`), and hardware-aware **FFmpeg** orchestration. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
+`under20MB` pairs a **Material 3 Expressive** desktop app (**Tauri v2 + React + TypeScript**) with a native **Rust** compression engine and hardware-aware **FFmpeg** orchestration. By default, outputs are guaranteed strictly under **`20,000,000` decimal bytes** so files pass both decimal `20 MB` and binary `20 MiB` (`20,971,520` B) upload checks without surprise rejections.
 
 ---
 
@@ -36,7 +34,7 @@
     - **Apple VideoToolbox** (`h264_videotoolbox`, `hevc_videotoolbox`)
     - **Linux VA-API** (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi`)
     - **CPU Software** (`libx264`, `libx265`, `libsvtav1`, `libvpx-vp9`)
-  - Caches probe results by hardware + FFmpeg signature (7-day TTL) with 1-click **Re-detect hardware** in the GUI and `--redetect` in the CLI.
+  - Caches probe results by hardware + FFmpeg signature (7-day TTL) with 1-click **Re-detect hardware** in the UI.
   - Explains every automatic encoder choice in plain language (**"Why this encoder?"**).
 - **Non-Video File Pipelines:**
   - **Images** (`.png`, `.jpg`, `.webp`, `.bmp`, `.tiff`, `.gif`, `.avif`, `.jxl`) — Alpha-preserving `libwebp` by default (`jpeg`, `png`, `jxl` overrides available) with iterative quality and Lanczos dimension search; animated GIF/WebP converts cleanly to Discord-safe MP4.
@@ -64,7 +62,6 @@ Migrating from Electron to **Tauri v2 + Rust** drastically cuts shipped binary s
 | Artifact | Size | Notes |
 | :--- | ---: | :--- |
 | `under20mb.exe` (Tauri v2 desktop binary) | **9.03 MB** (8.61 MiB / 9,026,048 B) | **95.5% smaller (22.3× reduction)** vs previous 201.2 MB Electron `.exe` |
-| `under20mb-cli.exe` (standalone Rust CLI) | **1.37 MB** (1.31 MiB / 1,374,208 B) | Native single-file executable |
 | `under20MB_2.0.0_x64_en-US.msi` (Windows installer) | **55.48 MB** (52.91 MiB / 55,476,224 B) | Self-contained; bundles `ffmpeg.exe` (82.80 MB) + `ffprobe.exe` (63.06 MB) |
 
 If a newer system FFmpeg/ffprobe is installed on `PATH`, `under20MB` automatically prefers it and falls back to the bundled sidecars otherwise.
@@ -122,7 +119,7 @@ Runs `tauri dev` with live Vite frontend reload and the Rust backend.
 npm run build
 ```
 
-Builds the production Vite renderer (`dist/`) and release Rust binaries (`src-tauri/target/release/under20mb.exe` and `src-tauri/target/release/under20mb-cli.exe`).
+Builds the production Vite renderer (`dist/`) and release Rust desktop binary (`src-tauri/target/release/under20mb.exe`).
 
 ### Windows `.msi` Installer
 
@@ -134,56 +131,11 @@ npm run dist:msi
 
 Tagged releases (`v*`) also build and attach the Windows `.msi` installer automatically via GitHub Actions (`.github/workflows/release.yml`).
 
-### Typecheck & Test
+### Typecheck
 
 ```bash
-npm run typecheck   # TypeScript strict check across renderer, shared types & tests
-npm test            # Runs Vitest unit tests AND cargo test --manifest-path src-tauri/Cargo.toml
+npm run typecheck   # TypeScript strict check across renderer and shared types
 ```
-
----
-
-## CLI Usage
-
-Run via Cargo (`npm run cli -- ...`) or execute the compiled release binary (`src-tauri/target/release/under20mb-cli.exe ...`):
-
-```bash
-# Default: compress strictly under 20 MB for universal Discord inline playback
-npm run cli -- clip.mp4
-
-# Compact 10 MB target
-npm run cli -- clip.mp4 --target 10 --mode discord
-
-# Fastest verified GPU encoder (NVENC / AMF / QSV / VideoToolbox / VA-API)
-npm run cli -- gameplay.mkv --target 20 --mode gpu --out ./compressed
-
-# Max Quality (2-pass 10-bit SVT-AV1 + Opus)
-npm run cli -- montage.mp4 --target 20 --mode quality
-
-# Batch compress mixed media & files with JSON output
-npm run cli -- clip.mp4 screenshot.png audio.wav data.jsonl --json
-
-# Inspect detected system & GPU hardware encoders (bypass cache with --redetect)
-npm run cli -- --detect
-npm run cli -- --redetect --json
-```
-
-### CLI Options
-
-| Flag | Description |
-| :--- | :--- |
-| `-t, --target <MB>` | Target size in decimal MB (default: `20`, i.e., `20,000,000` bytes) |
-| `-m, --mode, -p, --profile <name>` | Compression profile: `discord` \| `quality` \| `gpu` (default: `discord`) |
-| `-o, --out, --output <dir>` | Output directory (default: same folder as input) |
-| `-c, --codec <id>` | Manual encoder or codec family override (e.g. `h264_amf`, `h264_nvenc`, `libsvtav1`, `av1`) |
-| `--max-height <px>` | Cap maximum output height (e.g. `720`) |
-| `--max-fps <fps>` | Cap maximum output frame rate (e.g. `30`) |
-| `--no-skip` | Force re-encode even if input is already under target |
-| `--detect` | Detect system & GPU hardware encoders and exit |
-| `--redetect` | Bypass probe cache and re-probe all hardware encoders |
-| `--json` | Emit machine-readable JSON output |
-| `-v, --version` | Print version |
-| `-h, --help` | Print CLI help |
 
 ---
 
@@ -192,44 +144,38 @@ npm run cli -- --redetect --json
 ```text
 under20MB/
 ├── .github/workflows/
-│   └── release.yml              # Windows Tauri v2 MSI build & GitHub Release workflow
+│   └── release.yml               # Windows Tauri v2 MSI build & GitHub Release workflow
 ├── src-tauri/
-│   ├── Cargo.toml               # Rust crate & Tauri v2 dependencies
-│   ├── tauri.conf.json          # Window config, bundler settings & sidecar resources
-│   ├── build.rs                 # Ensures bin/ resource glob works in clean checkouts
+│   ├── Cargo.toml                # Rust crate & Tauri v2 dependencies
+│   ├── tauri.conf.json           # Window config, bundler settings & sidecar resources
+│   ├── build.rs                  # Ensures bin/ resource glob works in clean checkouts
 │   ├── capabilities/default.json # Tauri v2 permissions (dialog, opener, events)
-│   ├── icons/                   # App icons for window & MSI installer
-│   ├── src/
-│   │   ├── main.rs              # Windows GUI entry point
-│   │   ├── lib.rs               # Tauri v2 app setup, event sink & 18 IPC commands
-│   │   ├── bin/under20mb-cli.rs # Standalone Tokio CLI (under20mb-cli)
-│   │   ├── binaries.rs          # PATH-first + bundled sidecar FFmpeg/ffprobe lookup
-│   │   ├── compression_planner.rs # Bitrate budget, adaptive audio & BPPF ladder planner
-│   │   ├── encoder_selector.rs  # Cross-platform encoder auto-selector & rationale
-│   │   ├── hardware_detector.rs # OS/GPU discovery, null-muxer probe & signature cache
-│   │   ├── probe.rs             # ffprobe media inspection & thumbnail extraction
-│   │   ├── video.rs             # 1/2-pass FFmpeg runner, progress parser & retry loop
-│   │   ├── files.rs             # Image (WebP/JPEG/PNG/JXL), Audio & Rust ZIP pipelines
-│   │   ├── queue.rs             # Async batch queue, cancellation & event emission
-│   │   ├── settings.rs          # Persisted user settings store
-│   │   ├── types.rs             # Serde IPC & domain contracts matching src/shared/types.ts
-│   │   └── utils.rs             # Atomic file moves, safe paths & hidden-window spawning
-│   └── tests/
-│       └── engine_tests.rs      # Rust integration tests (HW profiles, BPPF, ZIP, x264)
+│   ├── icons/                    # App icons for window & MSI installer
+│   └── src/
+│       ├── main.rs               # Windows GUI entry point
+│       ├── lib.rs                # Tauri v2 app setup, event sink & 17 IPC commands
+│       ├── binaries.rs           # PATH-first + bundled sidecar FFmpeg/ffprobe lookup
+│       ├── compression_planner.rs # Bitrate budget, adaptive audio & BPPF ladder planner
+│       ├── encoder_selector.rs   # Cross-platform encoder auto-selector & rationale
+│       ├── hardware_detector.rs  # OS/GPU discovery, null-muxer probe & signature cache
+│       ├── probe.rs              # ffprobe media inspection & thumbnail extraction
+│       ├── video.rs              # 1/2-pass FFmpeg runner, progress parser & retry loop
+│       ├── files.rs              # Unified pipeline + Image, Audio & Rust ZIP engines
+│       ├── queue.rs              # Async batch queue, cancellation & event emission
+│       ├── settings.rs           # Persisted user settings store
+│       ├── types.rs              # Serde IPC & domain contracts matching src/shared/types.ts
+│       └── utils.rs              # Atomic file moves, safe paths & hidden-window spawning
 ├── src/
-│   ├── shared/types.ts          # Shared TypeScript contracts, Tauri channels & helpers
+│   ├── shared/types.ts           # Shared TypeScript contracts, Tauri channels & helpers
 │   └── renderer/
-│       ├── App.tsx              # Root shell + native Tauri drag-and-drop wiring
-│       ├── api.ts               # Tauri v2 invoke/listen client + browser preview fallback
-│       ├── components/          # TopAppBar, DropZone, ControlStrip, HardwarePopover,
-│       │                        # QueueCard, WavyProgressBar, FloatingToolbar
-│       ├── styles/              # Material 3 Expressive design tokens & global styles
-│       └── utils/format.ts      # Formatting helpers
-├── scripts/
-│   └── stage-ffmpeg.mjs         # Stages ffmpeg.exe & ffprobe.exe into src-tauri/bin/
-└── tests/
-    ├── scaffold.test.ts         # Vitest unit tests for shared TS types & helpers
-    └── fixtures/                # Shared hardware profile fixtures
+│       ├── App.tsx               # Root shell + native Tauri drag-and-drop wiring
+│       ├── api.ts                # Tauri v2 invoke/listen client + browser preview fallback
+│       ├── components/           # TopAppBar, DropZone, ControlStrip, HardwarePopover,
+│       │                         # QueueCard, WavyProgressBar, FloatingToolbar
+│       ├── styles/               # Fonts, Material 3 Expressive tokens & global styles
+│       └── utils/                # Formatting, startup hydration & settings debounce
+└── scripts/
+    └── stage-ffmpeg.mjs          # Stages ffmpeg.exe & ffprobe.exe into src-tauri/bin/
 ```
 
 ---

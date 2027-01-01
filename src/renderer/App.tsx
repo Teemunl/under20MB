@@ -29,6 +29,12 @@ import { DropZone } from './components/DropZone';
 import { ControlStrip } from './components/ControlStrip';
 import { QueueCard } from './components/QueueCard';
 import { FloatingToolbar } from './components/FloatingToolbar';
+import { hydrateStartupState, mergeHydratedJobs } from './utils/hydration';
+import {
+  createAdvancedTextDebouncer,
+  isTextOnlyAdvancedPatch,
+  type AdvancedTextDebouncer,
+} from './utils/settingsDebounce';
 
 function useSystemPrefersDark(): boolean {
   const [prefersDark, setPrefersDark] = useState<boolean>(() => {
@@ -67,12 +73,44 @@ export function App(): React.ReactElement {
   const toastTimerRef = useRef<number | null>(null);
   const prevRunningRef = useRef<boolean>(false);
   const enqueuePathsRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
+  const handleDropFilesRef = useRef<(fileList: FileList) => Promise<void>>(async () => {});
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const hasRunnableJobsRef = useRef<boolean>(false);
+  const textDebouncerRef = useRef<AdvancedTextDebouncer | null>(null);
+
+  if (!textDebouncerRef.current) {
+    textDebouncerRef.current = createAdvancedTextDebouncer(
+      () => settingsRef.current,
+      (patch) => {
+        void api.saveSettings(patch).catch(() => {
+          // non-fatal
+        });
+      },
+    );
+  }
 
   const systemDark = useSystemPrefersDark();
   const resolvedTheme: 'light' | 'dark' =
     settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
 
   const batch = useMemo(() => deriveBatchState(jobs, serverBatch), [jobs, serverBatch]);
+
+  const jobCounts = useMemo(() => {
+    let runnableCount = 0;
+    let finishedCount = 0;
+    for (const job of jobs) {
+      if (job.status === 'queued' || job.status === 'cancelled') {
+        runnableCount++;
+      }
+      if (isJobFinishedStatus(job.status)) {
+        finishedCount++;
+      }
+    }
+    return { totalJobs: jobs.length, runnableCount, finishedCount };
+  }, [jobs]);
+
+  hasRunnableJobsRef.current = jobCounts.runnableCount > 0;
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -101,33 +139,21 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Initial state hydration + live event subscriptions
+  // Initial state hydration (decoupled from hardware probe) + live event subscriptions
   useEffect(() => {
-    let mounted = true;
-
-    Promise.all([
-      api.getSettings().catch(() => DEFAULT_APP_SETTINGS),
-      api.getCapabilities().catch(() => null),
-      api.getJobs().catch(() => []),
-    ]).then(([loadedSettings, loadedCaps, loadedJobs]) => {
-      if (!mounted) return;
-      if (loadedSettings) {
-        setSettings({
-          ...DEFAULT_APP_SETTINGS,
-          ...loadedSettings,
-          advancedOptions: {
-            ...DEFAULT_ADVANCED_OPTIONS,
-            ...(loadedSettings.advancedOptions ?? {}),
-          },
-        });
-      }
-      if (loadedCaps) {
+    const cancelHydration = hydrateStartupState(api, {
+      onSettings: (loadedSettings) => {
+        setSettings(loadedSettings);
+      },
+      onJobs: (loadedJobs) => {
+        setJobs((prev) => mergeHydratedJobs(prev, loadedJobs));
+      },
+      onCapabilities: (loadedCaps) => {
         setCapabilities(loadedCaps);
-      }
-      setDetectingHardware(false);
-      if (Array.isArray(loadedJobs)) {
-        setJobs(loadedJobs);
-      }
+      },
+      onDetectingChange: (detecting) => {
+        setDetectingHardware(detecting);
+      },
     });
 
     const unsubJob = api.onJobUpdate((updatedJob) => {
@@ -164,7 +190,8 @@ export function App(): React.ReactElement {
     });
 
     return () => {
-      mounted = false;
+      cancelHydration();
+      textDebouncerRef.current?.flush();
       unsubJob();
       unsubProgress();
       unsubBatch();
@@ -186,25 +213,55 @@ export function App(): React.ReactElement {
     prevRunningRef.current = batch.running;
   }, [batch.running, batch.totalJobs, batch.completedJobs, batch.totalSavedBytes, batch.totalSavedPercent, showToast]);
 
-  const persistSettings = useCallback((updater: (prev: AppSettings) => AppSettings, patch: Partial<AppSettings>) => {
-    setSettings(updater);
-    void api.saveSettings(patch).catch(() => {
-      // non-fatal
-    });
+  const applySettings = useCallback(
+    (
+      updater: (prev: AppSettings) => AppSettings,
+      patch?: Partial<AppSettings>,
+      opts?: { flushText?: boolean; cancelText?: boolean },
+    ) => {
+      if (opts?.cancelText) {
+        textDebouncerRef.current?.cancel();
+      } else if (opts?.flushText && textDebouncerRef.current?.hasPending()) {
+        textDebouncerRef.current.flush();
+      }
+      setSettings((prev) => {
+        const next = updater(prev);
+        settingsRef.current = next;
+        return next;
+      });
+      if (patch) {
+        void api.saveSettings(patch).catch(() => {
+          // non-fatal
+        });
+      }
+    },
+    [],
+  );
+
+  const persistSettings = useCallback(
+    (updater: (prev: AppSettings) => AppSettings, patch: Partial<AppSettings>) => {
+      applySettings(updater, patch, { flushText: true });
+    },
+    [applySettings],
+  );
+
+  const handleFlushSettings = useCallback(() => {
+    textDebouncerRef.current?.flush();
   }, []);
 
-  const currentCompressionOptions = useCallback(
-    (): CompressionOptions => ({
-      targetMB: settings.targetMB,
-      profile: settings.profile,
-      advanced: settings.advancedOptions,
-    }),
-    [settings.targetMB, settings.profile, settings.advancedOptions],
-  );
+  const currentCompressionOptions = useCallback((): CompressionOptions => {
+    const s = settingsRef.current;
+    return {
+      targetMB: s.targetMB,
+      profile: s.profile,
+      advanced: s.advancedOptions,
+    };
+  }, []);
 
   const enqueuePaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) return;
+      textDebouncerRef.current?.flush();
       try {
         const added = await api.enqueueFiles(paths, currentCompressionOptions());
         if (added.length > 0) {
@@ -260,8 +317,11 @@ export function App(): React.ReactElement {
     [enqueuePaths, showToast],
   );
 
+  handleDropFilesRef.current = handleDropFiles;
+
   const handleStartCompression = useCallback(async () => {
     if (batch.running) return;
+    textDebouncerRef.current?.flush();
     try {
       await api.startCompression(undefined, currentCompressionOptions());
       setLiveAnnouncement('Started compression batch.');
@@ -293,43 +353,43 @@ export function App(): React.ReactElement {
     [showToast],
   );
 
-  const handleRetryJob = useCallback(
-    async (id: string) => {
+  const retryJobWith = useCallback(
+    async (id: string, extraAdvanced?: Partial<AdvancedOptions>, failureLabel = 'Retry') => {
+      const opts = currentCompressionOptions();
+      const overrides: CompressionOptions = extraAdvanced
+        ? {
+            ...opts,
+            advanced: {
+              ...settingsRef.current.advancedOptions,
+              ...extraAdvanced,
+            },
+          }
+        : opts;
       try {
-        const updated = await api.retryJob(id, currentCompressionOptions());
+        const updated = await api.retryJob(id, overrides);
         if (updated) {
           setJobs((prev) => prev.map((j) => (j.id === id ? updated : j)));
-          await api.startCompression([id], currentCompressionOptions());
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Retry failed: ${msg}`);
+        showToast(`${failureLabel} failed: ${msg}`);
       }
     },
     [currentCompressionOptions, showToast],
   );
 
-  const handleRetryAt480p = useCallback(
-    async (id: string) => {
-      const overrides: CompressionOptions = {
-        ...currentCompressionOptions(),
-        advanced: {
-          ...settings.advancedOptions,
-          maxHeight: 480,
-        },
-      };
-      try {
-        const updated = await api.retryJob(id, overrides);
-        if (updated) {
-          setJobs((prev) => prev.map((j) => (j.id === id ? updated : j)));
-          await api.startCompression([id], overrides);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Retry at 480p failed: ${msg}`);
-      }
+  const handleRetryJob = useCallback(
+    (id: string) => {
+      void retryJobWith(id);
     },
-    [currentCompressionOptions, settings.advancedOptions, showToast],
+    [retryJobWith],
+  );
+
+  const handleRetryAt480p = useCallback(
+    (id: string) => {
+      void retryJobWith(id, { maxHeight: 480 }, 'Retry at 480p');
+    },
+    [retryJobWith],
   );
 
   const handleRemoveJob = useCallback(async (id: string) => {
@@ -354,6 +414,26 @@ export function App(): React.ReactElement {
     }
   }, []);
 
+  const handleOpenFile = useCallback((filePath: string) => {
+    void api.openFile(filePath);
+  }, []);
+
+  const handleRevealInFolder = useCallback((filePath: string) => {
+    void api.revealInFolder(filePath);
+  }, []);
+
+  const handleToggleHwPopover = useCallback(() => {
+    setHwPopoverOpen((open) => !open);
+  }, []);
+
+  const handleCloseHwPopover = useCallback(() => {
+    setHwPopoverOpen(false);
+  }, []);
+
+  const handleToggleAdvanced = useCallback(() => {
+    setAdvancedOpen((prev) => !prev);
+  }, []);
+
   const handleRedetectHardware = useCallback(async () => {
     setDetectingHardware(true);
     try {
@@ -372,19 +452,23 @@ export function App(): React.ReactElement {
     try {
       const dir = await api.pickOutputDir();
       if (dir) {
+        const nextAdv: AdvancedOptions = {
+          ...settingsRef.current.advancedOptions,
+          outputDir: dir,
+        };
         persistSettings(
           (prev) => ({
             ...prev,
             advancedOptions: { ...prev.advancedOptions, outputDir: dir },
           }),
-          { advancedOptions: { ...settings.advancedOptions, outputDir: dir } },
+          { advancedOptions: nextAdv },
         );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`Folder picker failed: ${msg}`);
     }
-  }, [persistSettings, settings.advancedOptions, showToast]);
+  }, [persistSettings, showToast]);
 
   const outputFolderTarget = useMemo(() => {
     if (settings.advancedOptions.outputDir) return settings.advancedOptions.outputDir;
@@ -410,9 +494,9 @@ export function App(): React.ReactElement {
 
   const handleCycleTheme = useCallback(() => {
     const order: ThemeMode[] = ['system', 'light', 'dark'];
-    const next = order[(order.indexOf(settings.theme) + 1) % order.length];
+    const next = order[(order.indexOf(settingsRef.current.theme) + 1) % order.length];
     persistSettings((prev) => ({ ...prev, theme: next }), { theme: next });
-  }, [persistSettings, settings.theme]);
+  }, [persistSettings]);
 
   const handleChangeTargetMB = useCallback(
     (targetMB: number) => {
@@ -430,21 +514,31 @@ export function App(): React.ReactElement {
 
   const handleChangeAdvanced = useCallback(
     (patch: Partial<AdvancedOptions>) => {
-      const nextAdv: AdvancedOptions = { ...settings.advancedOptions, ...patch };
+      if (isTextOnlyAdvancedPatch(patch)) {
+        applySettings((prev) => ({
+          ...prev,
+          advancedOptions: { ...prev.advancedOptions, ...patch },
+        }));
+        textDebouncerRef.current?.schedule(patch);
+        return;
+      }
+      const nextAdv: AdvancedOptions = { ...settingsRef.current.advancedOptions, ...patch };
       persistSettings((prev) => ({ ...prev, advancedOptions: nextAdv }), {
         advancedOptions: nextAdv,
       });
     },
-    [persistSettings, settings.advancedOptions],
+    [applySettings, persistSettings],
   );
 
   const handleResetAdvanced = useCallback(() => {
     const resetAdv: AdvancedOptions = { ...DEFAULT_ADVANCED_OPTIONS };
-    persistSettings((prev) => ({ ...prev, advancedOptions: resetAdv }), {
-      advancedOptions: resetAdv,
-    });
+    applySettings(
+      (prev) => ({ ...prev, advancedOptions: resetAdv }),
+      { advancedOptions: resetAdv },
+      { cancelText: true },
+    );
     showToast('Advanced settings reset to defaults.');
-  }, [persistSettings, showToast]);
+  }, [applySettings, showToast]);
 
   // Global window drag-and-drop overlay: native Tauri v2 webview events in desktop mode,
   // with HTML5 drag-and-drop fallback for browser preview mode.
@@ -520,7 +614,7 @@ export function App(): React.ReactElement {
       dragDepthRef.current = 0;
       setWindowDragActive(false);
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        void handleDropFiles(e.dataTransfer.files);
+        void handleDropFilesRef.current(e.dataTransfer.files);
       }
     };
 
@@ -534,7 +628,7 @@ export function App(): React.ReactElement {
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [handleDropFiles]);
+  }, []);
 
   // Global keyboard shortcuts (Ctrl+O, Ctrl+Enter, Esc)
   useEffect(() => {
@@ -543,8 +637,7 @@ export function App(): React.ReactElement {
         e.preventDefault();
         void handleBrowseFiles();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        const hasRunnable = jobs.some((j) => j.status === 'queued' || j.status === 'cancelled');
-        if (hasRunnable && !batch.running) {
+        if (hasRunnableJobsRef.current && !batch.running) {
           e.preventDefault();
           void handleStartCompression();
         }
@@ -558,7 +651,7 @@ export function App(): React.ReactElement {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [advancedOpen, batch.running, handleBrowseFiles, handleStartCompression, hwPopoverOpen, jobs]);
+  }, [advancedOpen, batch.running, handleBrowseFiles, handleStartCompression, hwPopoverOpen]);
 
   const hasJobs = jobs.length > 0;
 
@@ -569,7 +662,7 @@ export function App(): React.ReactElement {
         capabilities={capabilities}
         detectingHardware={detectingHardware}
         hwPopoverOpen={hwPopoverOpen}
-        onToggleHwPopover={() => setHwPopoverOpen((open) => !open)}
+        onToggleHwPopover={handleToggleHwPopover}
         palette={settings.palette}
         onSelectPalette={handleSelectPalette}
         themeMode={settings.theme}
@@ -579,10 +672,10 @@ export function App(): React.ReactElement {
 
       <HardwarePopover
         open={hwPopoverOpen}
-        onClose={() => setHwPopoverOpen(false)}
+        onClose={handleCloseHwPopover}
         capabilities={capabilities}
         detecting={detectingHardware}
-        onRedetect={() => void handleRedetectHardware()}
+        onRedetect={handleRedetectHardware}
         profile={settings.profile}
         advancedOptions={settings.advancedOptions}
       />
@@ -591,8 +684,8 @@ export function App(): React.ReactElement {
         <DropZone
           compact={hasJobs}
           targetMB={settings.targetMB}
-          onBrowseFiles={() => void handleBrowseFiles()}
-          onDropFiles={(files) => void handleDropFiles(files)}
+          onBrowseFiles={handleBrowseFiles}
+          onDropFiles={handleDropFiles}
         />
 
         <ControlStrip
@@ -603,13 +696,14 @@ export function App(): React.ReactElement {
           locked={batch.running}
           detectingHardware={detectingHardware}
           advancedOpen={advancedOpen}
-          onToggleAdvanced={() => setAdvancedOpen((prev) => !prev)}
+          onToggleAdvanced={handleToggleAdvanced}
           onChangeTargetMB={handleChangeTargetMB}
           onChangeProfile={handleChangeProfile}
           onChangeAdvanced={handleChangeAdvanced}
+          onFlushSettings={handleFlushSettings}
           onResetAdvanced={handleResetAdvanced}
-          onPickOutputDir={() => void handlePickOutputDir()}
-          onRedetectHardware={() => void handleRedetectHardware()}
+          onPickOutputDir={handlePickOutputDir}
+          onRedetectHardware={handleRedetectHardware}
         />
 
         {hasJobs && (
@@ -626,12 +720,12 @@ export function App(): React.ReactElement {
                 <QueueCard
                   key={job.id}
                   job={job}
-                  onCancel={(id) => void handleCancelJob(id)}
-                  onRetry={(id) => void handleRetryJob(id)}
-                  onRetryAt480p={(id) => void handleRetryAt480p(id)}
-                  onRemove={(id) => void handleRemoveJob(id)}
-                  onOpenFile={(filePath) => void api.openFile(filePath)}
-                  onRevealInFolder={(filePath) => void api.revealInFolder(filePath)}
+                  onCancel={handleCancelJob}
+                  onRetry={handleRetryJob}
+                  onRetryAt480p={handleRetryAt480p}
+                  onRemove={handleRemoveJob}
+                  onOpenFile={handleOpenFile}
+                  onRevealInFolder={handleRevealInFolder}
                 />
               ))}
             </div>
@@ -640,13 +734,15 @@ export function App(): React.ReactElement {
       </main>
 
       <FloatingToolbar
-        jobs={jobs}
+        totalJobs={jobCounts.totalJobs}
+        runnableCount={jobCounts.runnableCount}
+        finishedCount={jobCounts.finishedCount}
         batch={batch}
-        onStartCompression={() => void handleStartCompression()}
-        onCancelAll={() => void handleCancelAll()}
-        onClearDone={() => void handleClearDone()}
+        onStartCompression={handleStartCompression}
+        onCancelAll={handleCancelAll}
+        onClearDone={handleClearDone}
         onOpenOutputFolder={handleOpenOutputFolder}
-        onBrowseFiles={() => void handleBrowseFiles()}
+        onBrowseFiles={handleBrowseFiles}
         canOpenOutputFolder={Boolean(outputFolderTarget)}
       />
 

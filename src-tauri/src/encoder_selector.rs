@@ -45,6 +45,14 @@ pub fn get_svt_av1_preset(threads: usize, duration_sec: f64) -> &'static str {
     }
 }
 
+pub fn get_x26x_preset(encoder: EncoderId, threads: usize, duration_sec: f64) -> &'static str {
+    match encoder {
+        EncoderId::Libx264 if threads >= 8 && duration_sec <= 60.0 => "slow",
+        EncoderId::Libx265 if threads >= 12 && duration_sec <= 45.0 => "slow",
+        _ => "medium",
+    }
+}
+
 pub fn format_duration_short(sec: f64) -> String {
     let total = sec.round().max(0.0) as u64;
     let m = total / 60;
@@ -54,15 +62,7 @@ pub fn format_duration_short(sec: f64) -> String {
 
 fn gpu_label(caps: &HardwareCapabilities, vendor: HwVendor) -> String {
     for gpu in &caps.gpus {
-        let matches = matches!(
-            (gpu.vendor, vendor),
-            (crate::types::GpuVendor::Nvidia, HwVendor::Nvidia)
-                | (crate::types::GpuVendor::Amd, HwVendor::Amd)
-                | (crate::types::GpuVendor::Intel, HwVendor::Intel)
-                | (crate::types::GpuVendor::Apple, HwVendor::Apple)
-                | (crate::types::GpuVendor::Vaapi, HwVendor::Vaapi)
-        );
-        if matches && !gpu.name.trim().is_empty() {
+        if gpu.vendor.matches_hw(vendor) && !gpu.name.trim().is_empty() {
             return gpu.name.clone();
         }
     }
@@ -186,7 +186,9 @@ fn build_selection(
     let preset = preset_override.map(str::to_string).or_else(|| {
         match encoder {
             EncoderId::Libsvtav1 => Some(get_svt_av1_preset(caps.cpu.threads, duration_sec).to_string()),
-            EncoderId::Libx264 | EncoderId::Libx265 => Some("medium".to_string()),
+            EncoderId::Libx264 | EncoderId::Libx265 => {
+                Some(get_x26x_preset(encoder, caps.cpu.threads, duration_sec).to_string())
+            }
             _ => None,
         }
     });
@@ -335,8 +337,9 @@ fn select_profile_default(
                 }
             }
 
+            let preset = get_x26x_preset(EncoderId::Libx264, threads, duration);
             let reason = format!(
-                "libx264 2-pass selected for 100% Discord inline playback and tight target-size accuracy on {}-thread CPU.",
+                "libx264 2-pass ({preset}) selected for 100% Discord inline playback and tight target-size accuracy on {}-thread CPU.",
                 threads
             );
             build_selection(
@@ -347,7 +350,7 @@ fn select_profile_default(
                 strict_apple_compat,
                 reason,
                 false,
-                Some("medium"),
+                Some(preset),
             )
         }
         CompressionProfile::Quality => {
@@ -381,8 +384,10 @@ fn select_profile_default(
                 );
             }
             if caps.is_encoder_available(EncoderId::Libx265) {
-                let reason = "libx265 2-pass (10-bit hvc1) selected — SVT-AV1 unavailable, using HEVC for high efficiency."
-                    .to_string();
+                let preset = get_x26x_preset(EncoderId::Libx265, threads, duration);
+                let reason = format!(
+                    "libx265 2-pass (10-bit hvc1, preset {preset}) selected — SVT-AV1 unavailable, using HEVC for high efficiency."
+                );
                 return build_selection(
                     caps,
                     EncoderId::Libx265,
@@ -391,7 +396,7 @@ fn select_profile_default(
                     strict_apple_compat,
                     reason,
                     false,
-                    Some("medium"),
+                    Some(preset),
                 );
             }
             if caps.is_encoder_available(EncoderId::LibvpxVp9) {
@@ -408,6 +413,7 @@ fn select_profile_default(
                     None,
                 );
             }
+            let preset = get_x26x_preset(EncoderId::Libx264, threads, duration);
             let reason = "libx264 2-pass fallback selected — AV1/HEVC/VP9 encoders unavailable."
                 .to_string();
             build_selection(
@@ -418,7 +424,7 @@ fn select_profile_default(
                 strict_apple_compat,
                 reason,
                 true,
-                Some("medium"),
+                Some(preset),
             )
         }
         CompressionProfile::Gpu => {

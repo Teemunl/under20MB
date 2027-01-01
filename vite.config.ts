@@ -8,7 +8,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: process.env.VITE_SOURCEMAP === 'true',
   },
   server: {
     host: '127.0.0.1',

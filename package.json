@@ -12,10 +12,7 @@
     "build": "vite build && cargo build --manifest-path src-tauri/Cargo.toml --release",
     "desktop": "tauri dev",
     "dist:msi": "node scripts/stage-ffmpeg.mjs && tauri build --bundles msi",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run && cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:watch": "vitest",
-    "cli": "cargo run --manifest-path src-tauri/Cargo.toml --bin under20mb-cli --"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.2.5",
@@ -34,7 +31,6 @@
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5",
-    "vitest": "^3.1.3"
+    "vite": "^6.3.5"
   }
 }

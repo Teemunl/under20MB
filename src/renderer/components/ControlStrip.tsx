@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import {
   ALL_ENCODER_IDS,
-  DEFAULT_ADVANCED_OPTIONS,
   TARGET_PRESETS_MB,
   type AdvancedOptions,
   type ArchiveFormat,
@@ -26,6 +25,7 @@ import {
 import {
   countCustomAdvancedOverrides,
   getEncoderDisplayName,
+  getNextRadioIndex,
   getVendorBadge,
 } from '../utils/format';
 import { isDesktopRuntime } from '../api';
@@ -42,6 +42,7 @@ interface ControlStripProps {
   onChangeTargetMB: (mb: number) => void;
   onChangeProfile: (profile: CompressionProfile) => void;
   onChangeAdvanced: (patch: Partial<AdvancedOptions>) => void;
+  onFlushSettings?: () => void;
   onResetAdvanced: () => void;
   onPickOutputDir: () => void;
   onRedetectHardware: () => void;
@@ -54,7 +55,47 @@ const PRESET_META: Record<number, string | undefined> = {
 const PROFILE_ORDER: CompressionProfile[] = ['discord', 'quality', 'gpu'];
 const ARCHIVE_FORMATS: ArchiveFormat[] = ['zip', '7z', 'gzip'];
 
-export function ControlStrip({
+function SwitchCard({
+  id,
+  title,
+  desc,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  id: string;
+  title: string;
+  desc: string;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}): React.ReactElement {
+  return (
+    <div className="switch-card">
+      <div className="switch-copy">
+        <span className="switch-title" id={id}>
+          {title}
+        </span>
+        <span className="switch-desc">{desc}</span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-labelledby={id}
+        disabled={disabled}
+        className="m3-switch"
+        onClick={onToggle}
+      >
+        <span className="m3-switch-thumb" aria-hidden="true">
+          {checked && <Check size={14} strokeWidth={3} />}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+export const ControlStrip = React.memo(function ControlStrip({
   targetMB,
   profile,
   advancedOptions,
@@ -66,6 +107,7 @@ export function ControlStrip({
   onChangeTargetMB,
   onChangeProfile,
   onChangeAdvanced,
+  onFlushSettings,
   onResetAdvanced,
   onPickOutputDir,
   onRedetectHardware,
@@ -114,17 +156,7 @@ export function ControlStrip({
       ? TARGET_PRESETS_MB.length
       : Math.max(0, (TARGET_PRESETS_MB as readonly number[]).indexOf(targetMB));
 
-    let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      nextIdx = (currentIdx + 1) % total;
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      nextIdx = (currentIdx - 1 + total) % total;
-    } else if (e.key === 'Home') {
-      nextIdx = 0;
-    } else if (e.key === 'End') {
-      nextIdx = total - 1;
-    }
-
+    const nextIdx = getNextRadioIndex(e.key, currentIdx, total);
     if (nextIdx === null) return;
     e.preventDefault();
     if (nextIdx < TARGET_PRESETS_MB.length) {
@@ -139,16 +171,7 @@ export function ControlStrip({
   const handleProfileKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (locked) return;
     const currentIdx = PROFILE_ORDER.indexOf(profile);
-    let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      nextIdx = (currentIdx + 1) % PROFILE_ORDER.length;
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      nextIdx = (currentIdx - 1 + PROFILE_ORDER.length) % PROFILE_ORDER.length;
-    } else if (e.key === 'Home') {
-      nextIdx = 0;
-    } else if (e.key === 'End') {
-      nextIdx = PROFILE_ORDER.length - 1;
-    }
+    const nextIdx = getNextRadioIndex(e.key, currentIdx, PROFILE_ORDER.length);
     if (nextIdx === null) return;
     e.preventDefault();
     onChangeProfile(PROFILE_ORDER[nextIdx]);
@@ -161,11 +184,13 @@ export function ControlStrip({
     ? getVendorBadge(capabilities.primaryGpuVendor)
     : 'CPU Fallback';
 
-  const hwEncoders: EncoderId[] = ALL_ENCODER_IDS.filter(
-    (id) => capabilities?.encoders[id]?.vendor !== 'cpu' && !id.startsWith('lib'),
+  const verifiedHwEncoders: EncoderId[] = ALL_ENCODER_IDS.filter(
+    (id) =>
+      !id.startsWith('lib') &&
+      capabilities?.encoders[id]?.vendor !== 'cpu' &&
+      capabilities?.encoders[id]?.available,
   );
   const cpuEncoders: EncoderId[] = ALL_ENCODER_IDS.filter((id) => id.startsWith('lib'));
-  const verifiedHwEncoders = hwEncoders.filter((id) => capabilities?.encoders[id]?.available);
 
   const lockTitle = locked ? 'Cancel current batch to change target settings' : undefined;
   const safetyNote =
@@ -584,6 +609,7 @@ export function ControlStrip({
                   placeholder={`_under${targetMB}mb`}
                   value={advancedOptions.outputSuffix}
                   onChange={(e) => onChangeAdvanced({ outputSuffix: e.target.value })}
+                  onBlur={onFlushSettings}
                 />
               </div>
 
@@ -639,6 +665,7 @@ export function ControlStrip({
                           outputDir: e.target.value.trim() ? e.target.value : null,
                         })
                       }
+                      onBlur={onFlushSettings}
                     />
                   )}
                 </div>
@@ -646,81 +673,38 @@ export function ControlStrip({
 
               {/* Expressive Switches */}
               <div className="switch-grid">
-                <div className="switch-card">
-                  <div className="switch-copy">
-                    <span className="switch-title" id="sw-meta-label">
-                      Strip Metadata
-                    </span>
-                    <span className="switch-desc">Saves bytes &amp; privacy</span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={advancedOptions.stripMetadata}
-                    aria-labelledby="sw-meta-label"
-                    disabled={locked || !advancedOpen}
-                    className="m3-switch"
-                    onClick={() =>
-                      onChangeAdvanced({ stripMetadata: !advancedOptions.stripMetadata })
-                    }
-                  >
-                    <span className="m3-switch-thumb" aria-hidden="true">
-                      {advancedOptions.stripMetadata && <Check size={14} strokeWidth={3} />}
-                    </span>
-                  </button>
-                </div>
-
-                <div className="switch-card">
-                  <div className="switch-copy">
-                    <span className="switch-title" id="sw-apple-label">
-                      Strict Apple / iOS
-                    </span>
-                    <span className="switch-desc">Force H.264 + AAC MP4</span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={advancedOptions.strictAppleCompat}
-                    aria-labelledby="sw-apple-label"
-                    disabled={locked || !advancedOpen}
-                    className="m3-switch"
-                    onClick={() =>
-                      onChangeAdvanced({
-                        strictAppleCompat: !advancedOptions.strictAppleCompat,
-                      })
-                    }
-                  >
-                    <span className="m3-switch-thumb" aria-hidden="true">
-                      {advancedOptions.strictAppleCompat && <Check size={14} strokeWidth={3} />}
-                    </span>
-                  </button>
-                </div>
-
-                <div className="switch-card">
-                  <div className="switch-copy">
-                    <span className="switch-title" id="sw-skip-label">
-                      Skip If Under Limit
-                    </span>
-                    <span className="switch-desc">Keep already-small files</span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={advancedOptions.allowSkipIfUnderLimit}
-                    aria-labelledby="sw-skip-label"
-                    disabled={locked || !advancedOpen}
-                    className="m3-switch"
-                    onClick={() =>
-                      onChangeAdvanced({
-                        allowSkipIfUnderLimit: !advancedOptions.allowSkipIfUnderLimit,
-                      })
-                    }
-                  >
-                    <span className="m3-switch-thumb" aria-hidden="true">
-                      {advancedOptions.allowSkipIfUnderLimit && <Check size={14} strokeWidth={3} />}
-                    </span>
-                  </button>
-                </div>
+                <SwitchCard
+                  id="sw-meta-label"
+                  title="Strip Metadata"
+                  desc="Saves bytes & privacy"
+                  checked={advancedOptions.stripMetadata}
+                  disabled={locked || !advancedOpen}
+                  onToggle={() =>
+                    onChangeAdvanced({ stripMetadata: !advancedOptions.stripMetadata })
+                  }
+                />
+                <SwitchCard
+                  id="sw-apple-label"
+                  title="Strict Apple / iOS"
+                  desc="Force H.264 + AAC MP4"
+                  checked={advancedOptions.strictAppleCompat}
+                  disabled={locked || !advancedOpen}
+                  onToggle={() =>
+                    onChangeAdvanced({ strictAppleCompat: !advancedOptions.strictAppleCompat })
+                  }
+                />
+                <SwitchCard
+                  id="sw-skip-label"
+                  title="Skip If Under Limit"
+                  desc="Keep already-small files"
+                  checked={advancedOptions.allowSkipIfUnderLimit}
+                  disabled={locked || !advancedOpen}
+                  onToggle={() =>
+                    onChangeAdvanced({
+                      allowSkipIfUnderLimit: !advancedOptions.allowSkipIfUnderLimit,
+                    })
+                  }
+                />
               </div>
             </div>
 
@@ -759,6 +743,4 @@ export function ControlStrip({
       </div>
     </section>
   );
-}
-
-export { DEFAULT_ADVANCED_OPTIONS };
+});

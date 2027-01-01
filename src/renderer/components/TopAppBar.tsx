@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
 import type { ColorPalette, HardwareCapabilities, ThemeMode } from '../../shared/types';
-import { getShortGpuLabel } from '../utils/format';
+import { getNextRadioIndex, getShortGpuLabel } from '../utils/format';
 
 interface TopAppBarProps {
   scrolled: boolean;
@@ -23,7 +23,7 @@ const PALETTE_OPTIONS: Array<{ id: ColorPalette; label: string; color: string }>
   { id: 'sage', label: 'Sage Emerald', color: 'var(--swatch-sage)' },
 ];
 
-export function TopAppBar({
+export const TopAppBar = React.memo(function TopAppBar({
   scrolled,
   capabilities,
   detectingHardware,
@@ -42,15 +42,10 @@ export function TopAppBar({
   const handlePaletteKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const idx = PALETTE_OPTIONS.findIndex((p) => p.id === palette);
     if (idx < 0) return;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = PALETTE_OPTIONS[(idx + 1) % PALETTE_OPTIONS.length];
-      onSelectPalette(next.id);
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = PALETTE_OPTIONS[(idx - 1 + PALETTE_OPTIONS.length) % PALETTE_OPTIONS.length];
-      onSelectPalette(prev.id);
-    }
+    const nextIdx = getNextRadioIndex(e.key, idx, PALETTE_OPTIONS.length);
+    if (nextIdx === null) return;
+    e.preventDefault();
+    onSelectPalette(PALETTE_OPTIONS[nextIdx].id);
   };
 
   const themeLabel =
@@ -162,4 +157,4 @@ export function TopAppBar({
       </div>
     </header>
   );
-}
+});

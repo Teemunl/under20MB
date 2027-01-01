@@ -52,6 +52,18 @@ fn pix_fmt_has_alpha(pix_fmt: Option<&str>) -> bool {
         || lower.contains("pal8")
 }
 
+fn clean_color_tag(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?.trim();
+    if s.is_empty()
+        || s.eq_ignore_ascii_case("unknown")
+        || s.eq_ignore_ascii_case("reserved")
+    {
+        None
+    } else {
+        Some(s.to_ascii_lowercase())
+    }
+}
+
 pub async fn probe_file(input_path: &str, ffprobe_path: &str) -> MediaProbeInfo {
     let path = Path::new(input_path);
     let file_name = path
@@ -64,7 +76,7 @@ pub async fn probe_file(input_path: &str, ffprobe_path: &str) -> MediaProbeInfo 
         .and_then(|e| e.to_str())
         .map(|e| format!(".{}", e.to_ascii_lowercase()))
         .unwrap_or_default();
-    let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size_bytes = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
     let category = classify_file_category(path);
 
     let mut info = MediaProbeInfo {
@@ -88,6 +100,11 @@ pub async fn probe_file(input_path: &str, ffprobe_path: &str) -> MediaProbeInfo 
         has_alpha: None,
         is_animated: None,
         format_name: None,
+        color_space: None,
+        color_transfer: None,
+        color_primaries: None,
+        color_range: None,
+        is_hdr: None,
     };
 
     if matches!(category, FileCategory::Archive | FileCategory::Other) {
@@ -156,6 +173,16 @@ pub async fn probe_file(input_path: &str, ffprobe_path: &str) -> MediaProbeInfo 
             .and_then(Value::as_str)
             .map(str::to_string);
         info.has_alpha = Some(pix_fmt_has_alpha(info.pix_fmt.as_deref()));
+
+        info.color_space = clean_color_tag(vs.get("color_space"));
+        info.color_transfer = clean_color_tag(vs.get("color_transfer"));
+        info.color_primaries = clean_color_tag(vs.get("color_primaries"));
+        info.color_range = clean_color_tag(vs.get("color_range"));
+        let is_hdr = matches!(
+            info.color_transfer.as_deref(),
+            Some("smpte2084") | Some("arib-std-b67")
+        ) || info.color_primaries.as_deref() == Some("bt2020");
+        info.is_hdr = Some(is_hdr);
 
         let fps = parse_fraction(vs.get("avg_frame_rate").and_then(Value::as_str))
             .or_else(|| parse_fraction(vs.get("r_frame_rate").and_then(Value::as_str)));

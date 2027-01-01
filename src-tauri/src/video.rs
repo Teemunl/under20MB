@@ -1,16 +1,17 @@
 use crate::compression_planner::{
-    compute_compression_plan, compute_retry_video_kbps, pick_resolution_and_fps, PlanInput,
+    compute_compression_plan, compute_retry_video_kbps, even_dim, pick_resolution_and_fps,
+    PlanInput,
 };
 use crate::types::{
     AdvancedOptions, AudioEncoderId, CompressionPlan, CompressionProfile, EncoderId,
     HardwareCapabilities, HwVendor, JobStatus, MediaProbeInfo, ProgressEvent,
 };
 use crate::utils::{
-    atomic_replace, build_output_path, build_temp_path, cleanup_pass_logs, last_stderr_lines,
-    null_sink, run_process, safe_remove_file, to_forward_slashes,
+    atomic_replace, build_output_path, build_temp_path, cleanup_pass_logs, extend_strs,
+    last_stderr_lines, null_sink, run_process, safe_remove_file, to_forward_slashes,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::watch;
 
 pub const MAX_VIDEO_ATTEMPTS: u8 = 4;
@@ -42,6 +43,67 @@ pub struct VideoCompressResult {
     pub error_message: Option<String>,
     pub ffmpeg_stderr: Option<String>,
     pub aborted: bool,
+}
+
+impl VideoCompressResult {
+    fn aborted(plan: CompressionPlan, attempt: u8) -> Self {
+        Self::failed(plan, attempt, 0, "Cancelled".to_string(), None, true)
+    }
+
+    fn failed(
+        plan: CompressionPlan,
+        attempt: u8,
+        output_size_bytes: u64,
+        error_message: String,
+        ffmpeg_stderr: Option<String>,
+        aborted: bool,
+    ) -> Self {
+        let encoder_used = plan.encoder_selection.video_encoder;
+        let encoder_reason = plan.encoder_selection.reason.clone();
+        let compatibility_note = plan.encoder_selection.compatibility_note.clone();
+        Self {
+            success: false,
+            output_path: None,
+            output_size_bytes,
+            under_target: false,
+            attempt,
+            plan,
+            encoder_used,
+            encoder_reason,
+            compatibility_note,
+            warning_message: None,
+            error_message: Some(error_message),
+            ffmpeg_stderr,
+            aborted,
+        }
+    }
+
+    fn ok(
+        plan: CompressionPlan,
+        attempt: u8,
+        output_path: PathBuf,
+        output_size_bytes: u64,
+        warning_message: Option<String>,
+    ) -> Self {
+        let encoder_used = plan.encoder_selection.video_encoder;
+        let encoder_reason = plan.encoder_selection.reason.clone();
+        let compatibility_note = plan.encoder_selection.compatibility_note.clone();
+        Self {
+            success: true,
+            output_path: Some(output_path),
+            output_size_bytes,
+            under_target: true,
+            attempt,
+            plan,
+            encoder_used,
+            encoder_reason,
+            compatibility_note,
+            warning_message,
+            error_message: None,
+            ffmpeg_stderr: None,
+            aborted: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -94,20 +156,12 @@ fn make_progress_callback(
     status: JobStatus,
     on_progress: Arc<dyn Fn(ProgressEvent) + Send + Sync>,
 ) -> Box<dyn FnMut(&str) + Send> {
-    let state = Arc::new(Mutex::new(ProgressParseState::default()));
+    let mut state = ProgressParseState::default();
     Box::new(move |line: &str| {
-        let emit = {
-            let mut guard = state.lock().unwrap();
-            parse_progress_line(line, &mut guard)
-        };
-        if !emit {
+        if !parse_progress_line(line, &mut state) {
             return;
         }
-        let snapshot = {
-            let guard = state.lock().unwrap();
-            (guard.out_time_us, guard.speed, guard.total_size)
-        };
-        let elapsed_sec = (snapshot.0 / 1_000_000.0).max(0.0);
+        let elapsed_sec = (state.out_time_us / 1_000_000.0).max(0.0);
         let pass_frac = (elapsed_sec / duration_sec.max(0.1)).clamp(0.0, 1.0);
         let overall = if total_passes == 2 {
             if pass == 1 {
@@ -118,7 +172,7 @@ fn make_progress_callback(
         } else {
             pass_frac * 100.0
         };
-        let eta_sec = snapshot.1.and_then(|sp| {
+        let eta_sec = state.speed.and_then(|sp| {
             if sp <= 0.01 {
                 return None;
             }
@@ -152,18 +206,40 @@ fn make_progress_callback(
             total_passes: Some(total_passes),
             attempt: Some(attempt),
             max_attempts: Some(MAX_VIDEO_ATTEMPTS),
-            speed: snapshot.1.map(|s| (s * 100.0).round() / 100.0),
+            speed: state.speed.map(|s| (s * 100.0).round() / 100.0),
             eta_sec: eta_sec.map(|e| (e * 10.0).round() / 10.0),
-            current_out_bytes: snapshot.2,
+            current_out_bytes: state.total_size,
             phase_label: Some(phase_label),
         });
     })
 }
 
-fn build_video_filter(plan: &CompressionPlan, is_vaapi: bool) -> Option<String> {
+fn is_10bit_encoder(enc: EncoderId, is_hdr: bool) -> bool {
+    match enc {
+        EncoderId::Libx265 | EncoderId::Libsvtav1 | EncoderId::Av1Nvenc | EncoderId::Av1Amf => true,
+        EncoderId::HevcNvenc => is_hdr,
+        _ => false,
+    }
+}
+
+fn needs_hdr_tonemap(plan: &CompressionPlan, media: &MediaProbeInfo) -> bool {
+    media.is_hdr == Some(true) && !is_10bit_encoder(plan.encoder_selection.video_encoder, true)
+}
+
+fn build_video_filter(
+    plan: &CompressionPlan,
+    is_vaapi: bool,
+    media: &MediaProbeInfo,
+) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(ref scale) = plan.scale_filter {
         parts.push(scale.clone());
+    }
+    if needs_hdr_tonemap(plan, media) {
+        parts.push(
+            "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+                .to_string(),
+        );
     }
     if is_vaapi {
         parts.push("format=nv12".to_string());
@@ -176,9 +252,55 @@ fn build_video_filter(plan: &CompressionPlan, is_vaapi: bool) -> Option<String> 
     }
 }
 
+fn push_color_args(args: &mut Vec<String>, plan: &CompressionPlan, media: &MediaProbeInfo) {
+    if needs_hdr_tonemap(plan, media) {
+        args.extend([
+            "-color_primaries".to_string(),
+            "bt709".to_string(),
+            "-color_trc".to_string(),
+            "bt709".to_string(),
+            "-colorspace".to_string(),
+            "bt709".to_string(),
+            "-color_range".to_string(),
+            "tv".to_string(),
+        ]);
+        return;
+    }
+
+    let is_valid = |s: &str| {
+        !s.is_empty()
+            && !s.eq_ignore_ascii_case("unknown")
+            && !s.eq_ignore_ascii_case("reserved")
+    };
+    if let Some(ref p) = media.color_primaries {
+        if is_valid(p) {
+            args.extend(["-color_primaries".to_string(), p.clone()]);
+        }
+    }
+    if let Some(ref trc) = media.color_transfer {
+        if is_valid(trc) {
+            args.extend(["-color_trc".to_string(), trc.clone()]);
+        }
+    }
+    if let Some(ref cs) = media.color_space {
+        if is_valid(cs) {
+            args.extend(["-colorspace".to_string(), cs.clone()]);
+        }
+    }
+    if let Some(ref r) = media.color_range {
+        if r == "tv" || r == "pc" {
+            args.extend(["-color_range".to_string(), r.clone()]);
+        }
+    }
+}
+
 fn push_audio_args(args: &mut Vec<String>, plan: &CompressionPlan) {
     if plan.audio_kbps == 0 || plan.encoder_selection.audio_encoder == AudioEncoderId::None {
         args.push("-an".to_string());
+        return;
+    }
+    if plan.audio_copy == Some(true) {
+        args.extend(["-c:a".to_string(), "copy".to_string()]);
         return;
     }
     args.extend([
@@ -191,6 +313,45 @@ fn push_audio_args(args: &mut Vec<String>, plan: &CompressionPlan) {
         "-ar".to_string(),
         "48000".to_string(),
     ]);
+}
+
+fn append_output_args(
+    args: &mut Vec<String>,
+    plan: &CompressionPlan,
+    media: &MediaProbeInfo,
+    temp_path: &Path,
+) {
+    push_color_args(args, plan, media);
+    push_audio_args(args, plan);
+    if plan.encoder_selection.container == "mp4" {
+        extend_strs(args, &["-movflags", "+faststart"]);
+    }
+    args.push(temp_path.to_string_lossy().to_string());
+}
+
+fn fallback_to_cpu_x264(plan: &mut CompressionPlan, media: &MediaProbeInfo, reason: &str) {
+    let has_audio = media.has_audio.unwrap_or(false);
+    plan.encoder_selection.video_encoder = EncoderId::Libx264;
+    plan.encoder_selection.audio_encoder = if has_audio {
+        AudioEncoderId::Aac
+    } else {
+        AudioEncoderId::None
+    };
+    if !media
+        .audio_codec
+        .as_deref()
+        .map(|c| c.eq_ignore_ascii_case("aac"))
+        .unwrap_or(false)
+    {
+        plan.audio_copy = None;
+    }
+    plan.encoder_selection.container = "mp4".to_string();
+    plan.encoder_selection.backend = "cpu".to_string();
+    plan.encoder_selection.passes = 2;
+    plan.encoder_selection.preset = Some("faster".to_string());
+    plan.encoder_selection.fallback_used = true;
+    plan.encoder_selection.hw_vendor = None;
+    plan.encoder_selection.reason = reason.to_string();
 }
 
 /// Constructs FFmpeg encoder arguments strictly honoring every verified quirk:
@@ -206,9 +367,38 @@ pub fn build_encoder_args(
 ) -> Vec<String> {
     let enc = plan.encoder_selection.video_encoder;
     let vkbps = plan.video_kbps;
-    let s = |v: &str| v.to_string();
+    let vkbps_s = format!("{vkbps}k");
     let mut args = Vec::new();
     let log_str = to_forward_slashes(&pass_log_prefix.to_string_lossy());
+    let gop = (plan.fps.max(1) * 5).clamp(120, 300).to_string();
+    let preset_or = |default: &str| {
+        plan.encoder_selection
+            .preset
+            .clone()
+            .unwrap_or_else(|| default.to_string())
+    };
+    let push_pass = |a: &mut Vec<String>| {
+        if let Some(p) = pass {
+            let p_s = p.to_string();
+            extend_strs(a, &["-pass", &p_s, "-passlogfile", &log_str]);
+        }
+    };
+    let maxrate_k = |factor: f64| {
+        let rate = if use_cbr_for_gpu {
+            vkbps
+        } else {
+            (vkbps as f64 * factor).round() as u64
+        };
+        format!("{rate}k")
+    };
+    let bufsize_k = || {
+        let buf = if use_cbr_for_gpu {
+            vkbps
+        } else {
+            vkbps.saturating_mul(2)
+        };
+        format!("{buf}k")
+    };
 
     match enc {
         EncoderId::Libx264 => {
@@ -217,228 +407,133 @@ pub fn build_encoder_args(
             } else {
                 "4.1"
             };
-            args.extend([
-                s("-c:v"),
-                s("libx264"),
-                s("-preset"),
-                plan.encoder_selection
-                    .preset
-                    .clone()
-                    .unwrap_or_else(|| "medium".to_string()),
-                s("-profile:v"),
-                s("high"),
-                s("-level:v"),
-                s(level),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
-            if let Some(p) = pass {
-                args.extend([s("-pass"), p.to_string(), s("-passlogfile"), log_str]);
-            }
+            let preset = preset_or("medium");
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libx264", "-preset", &preset, "-profile:v", "high", "-level:v", level,
+                    "-b:v", &vkbps_s, "-qmin", "16", "-g", &gop, "-pix_fmt", "yuv420p",
+                ],
+            );
+            push_pass(&mut args);
         }
         EncoderId::Libx265 => {
             let stats_path = format!("{log_str}.log");
-            let mut x265_params = "log-level=error".to_string();
-            if let Some(p) = pass {
-                x265_params = format!("log-level=error:pass={p}:stats={stats_path}");
-            }
-            args.extend([
-                s("-c:v"),
-                s("libx265"),
-                s("-preset"),
-                plan.encoder_selection
-                    .preset
-                    .clone()
-                    .unwrap_or_else(|| "medium".to_string()),
-                s("-tag:v"),
-                s("hvc1"),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-x265-params"),
-                x265_params,
-                s("-pix_fmt"),
-                s("yuv420p10le"),
-            ]);
+            let x265_params = match pass {
+                Some(p) => format!(
+                    "log-level=error:aq-mode=3:no-sao=1:qpmin=16:pass={p}:stats={stats_path}"
+                ),
+                None => "log-level=error:aq-mode=3:no-sao=1:qpmin=16".to_string(),
+            };
+            let preset = preset_or("medium");
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libx265", "-preset", &preset, "-tag:v", "hvc1", "-b:v", &vkbps_s,
+                    "-g", &gop, "-x265-params", &x265_params, "-pix_fmt", "yuv420p10le",
+                ],
+            );
         }
         EncoderId::Libsvtav1 => {
-            args.extend([
-                s("-c:v"),
-                s("libsvtav1"),
-                s("-preset"),
-                plan.encoder_selection
-                    .preset
-                    .clone()
-                    .unwrap_or_else(|| "6".to_string()),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-svtav1-params"),
-                s("rc=1:fast-decode=1"),
-                s("-pix_fmt"),
-                s("yuv420p10le"),
-            ]);
-            if let Some(p) = pass {
-                args.extend([s("-pass"), p.to_string(), s("-passlogfile"), log_str]);
-            }
+            let preset = preset_or("6");
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libsvtav1", "-preset", &preset, "-b:v", &vkbps_s, "-g", &gop,
+                    "-svtav1-params", "rc=1:tune=0:enable-overlays=1:scd=1", "-pix_fmt",
+                    "yuv420p10le",
+                ],
+            );
+            push_pass(&mut args);
         }
         EncoderId::LibvpxVp9 => {
-            args.extend([
-                s("-c:v"),
-                s("libvpx-vp9"),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-cpu-used"),
-                s("2"),
-                s("-row-mt"),
-                s("1"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
-            if let Some(p) = pass {
-                args.extend([s("-pass"), p.to_string(), s("-passlogfile"), log_str]);
-            }
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libvpx-vp9", "-b:v", &vkbps_s, "-g", &gop, "-cpu-used", "2",
+                    "-row-mt", "1", "-pix_fmt", "yuv420p",
+                ],
+            );
+            push_pass(&mut args);
         }
         EncoderId::H264Amf | EncoderId::HevcAmf | EncoderId::Av1Amf => {
             let rc = if use_cbr_for_gpu { "cbr" } else { "vbr_peak" };
-            let maxrate = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                (vkbps as f64 * 1.2).round() as u64
-            };
-            let bufsize = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                vkbps.saturating_mul(2)
-            };
-            args.extend([
-                s("-c:v"),
-                s(enc.as_str()),
-                s("-usage"),
-                s("transcoding"),
-                s("-quality"),
-                s("quality"),
-                s("-rc"),
-                s(rc),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-maxrate"),
-                format!("{maxrate}k"),
-                s("-bufsize"),
-                format!("{bufsize}k"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
+            let maxrate = maxrate_k(1.2);
+            let bufsize = bufsize_k();
+            let pix_fmt = if enc == EncoderId::Av1Amf { "p010le" } else { "yuv420p" };
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", enc.as_str(), "-usage", "transcoding", "-quality", "quality", "-rc",
+                    rc, "-preanalysis", "1", "-b:v", &vkbps_s, "-maxrate", &maxrate, "-bufsize",
+                    &bufsize, "-pix_fmt", pix_fmt,
+                ],
+            );
             if enc == EncoderId::HevcAmf {
-                args.extend([s("-tag:v"), s("hvc1")]);
+                extend_strs(&mut args, &["-tag:v", "hvc1"]);
             }
         }
         EncoderId::H264Nvenc | EncoderId::HevcNvenc | EncoderId::Av1Nvenc => {
-            let maxrate = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                (vkbps as f64 * 1.25).round() as u64
-            };
-            let bufsize = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                vkbps.saturating_mul(2)
-            };
-            args.extend([
-                s("-c:v"),
-                s(enc.as_str()),
-                s("-preset"),
-                plan.encoder_selection
-                    .preset
-                    .clone()
-                    .unwrap_or_else(|| "p6".to_string()),
-                s("-rc"),
-                s(if use_cbr_for_gpu { "cbr" } else { "vbr" }),
-                s("-multipass"),
-                s("qres"),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-maxrate"),
-                format!("{maxrate}k"),
-                s("-bufsize"),
-                format!("{bufsize}k"),
-                s("-spatial-aq"),
-                s("1"),
-                s("-aq-strength"),
-                s("8"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
+            let preset = preset_or("p7");
+            let rc = if use_cbr_for_gpu { "cbr" } else { "vbr" };
+            let maxrate = maxrate_k(1.25);
+            let bufsize = bufsize_k();
+            let pix_fmt = if enc == EncoderId::Av1Nvenc { "p010le" } else { "yuv420p" };
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", enc.as_str(), "-preset", &preset, "-rc", rc, "-multipass", "fullres",
+                    "-rc-lookahead", "32", "-b:v", &vkbps_s, "-maxrate", &maxrate, "-bufsize",
+                    &bufsize, "-spatial-aq", "1", "-temporal-aq", "1", "-aq-strength", "8",
+                    "-pix_fmt", pix_fmt,
+                ],
+            );
             if enc == EncoderId::HevcNvenc {
-                args.extend([s("-tag:v"), s("hvc1")]);
+                extend_strs(&mut args, &["-tag:v", "hvc1"]);
             }
         }
         EncoderId::H264Qsv | EncoderId::HevcQsv | EncoderId::Av1Qsv => {
-            let maxrate = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                (vkbps as f64 * 1.25).round() as u64
-            };
-            args.extend([
-                s("-c:v"),
-                s(enc.as_str()),
-                s("-preset"),
-                s("slow"),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-maxrate"),
-                format!("{maxrate}k"),
-                s("-bufsize"),
-                format!("{}k", vkbps.saturating_mul(2)),
-                s("-pix_fmt"),
-                s("nv12"),
-            ]);
+            let maxrate = maxrate_k(1.25);
+            let bufsize = format!("{}k", vkbps.saturating_mul(2));
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", enc.as_str(), "-preset", "slow", "-b:v", &vkbps_s, "-maxrate",
+                    &maxrate, "-bufsize", &bufsize, "-pix_fmt", "nv12",
+                ],
+            );
             if enc == EncoderId::HevcQsv {
-                args.extend([s("-tag:v"), s("hvc1")]);
+                extend_strs(&mut args, &["-tag:v", "hvc1"]);
             }
         }
         EncoderId::H264Videotoolbox | EncoderId::HevcVideotoolbox => {
-            args.extend([
-                s("-c:v"),
-                s(enc.as_str()),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-maxrate"),
-                format!("{}k", (vkbps as f64 * 1.25).round() as u64),
-                s("-allow_sw"),
-                s("0"),
-                s("-realtime"),
-                s("0"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
+            let maxrate = format!("{}k", (vkbps as f64 * 1.25).round() as u64);
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", enc.as_str(), "-b:v", &vkbps_s, "-maxrate", &maxrate, "-allow_sw", "0",
+                    "-realtime", "0", "-pix_fmt", "yuv420p",
+                ],
+            );
             if enc == EncoderId::H264Videotoolbox {
-                args.extend([s("-profile:v"), s("high")]);
+                extend_strs(&mut args, &["-profile:v", "high"]);
             } else {
-                args.extend([s("-tag:v"), s("hvc1")]);
+                extend_strs(&mut args, &["-tag:v", "hvc1"]);
             }
         }
         EncoderId::H264Vaapi | EncoderId::HevcVaapi | EncoderId::Av1Vaapi => {
             let rc_mode = if use_cbr_for_gpu { "CBR" } else { "VBR" };
-            let maxrate = if use_cbr_for_gpu {
-                vkbps
-            } else {
-                (vkbps as f64 * 1.25).round() as u64
-            };
-            args.extend([
-                s("-c:v"),
-                s(enc.as_str()),
-                s("-rc_mode"),
-                s(rc_mode),
-                s("-b:v"),
-                format!("{vkbps}k"),
-                s("-maxrate"),
-                format!("{maxrate}k"),
-                s("-bufsize"),
-                format!("{}k", vkbps.saturating_mul(2)),
-            ]);
+            let maxrate = maxrate_k(1.25);
+            let bufsize = format!("{}k", vkbps.saturating_mul(2));
+            extend_strs(
+                &mut args,
+                &[
+                    "-c:v", enc.as_str(), "-rc_mode", rc_mode, "-b:v", &vkbps_s, "-maxrate",
+                    &maxrate, "-bufsize", &bufsize,
+                ],
+            );
             if enc == EncoderId::HevcVaapi {
-                args.extend([s("-tag:v"), s("hvc1")]);
+                extend_strs(&mut args, &["-tag:v", "hvc1"]);
             }
         }
     }
@@ -485,38 +580,33 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
 
         // On stubborn final GPU retry (or short clip overshoot), fall back to accurate 2-pass libx264
         if attempt >= 3 && is_hw {
-            plan.encoder_selection.video_encoder = EncoderId::Libx264;
-            plan.encoder_selection.audio_encoder = if req.media.has_audio.unwrap_or(false) {
-                AudioEncoderId::Aac
-            } else {
-                AudioEncoderId::None
-            };
-            plan.encoder_selection.container = "mp4".to_string();
-            plan.encoder_selection.backend = "cpu".to_string();
-            plan.encoder_selection.passes = 2;
-            plan.encoder_selection.preset = Some("faster".to_string());
-            plan.encoder_selection.fallback_used = true;
-            plan.encoder_selection.hw_vendor = None;
-            plan.encoder_selection.reason =
-                "GPU rate control overshot target — fell back to libx264 2-pass for exact size fit."
-                    .to_string();
-            final_output_path = build_output_path(
-                Path::new(req.input_path),
-                req.advanced.output_dir.as_deref(),
-                &req.advanced.output_suffix,
-                "mp4",
+            let prev_container = plan.encoder_selection.container.clone();
+            fallback_to_cpu_x264(
+                &mut plan,
+                req.media,
+                "GPU rate control overshot target — fell back to libx264 2-pass for exact size fit.",
             );
+            if prev_container != "mp4" {
+                final_output_path = build_output_path(
+                    Path::new(req.input_path),
+                    req.advanced.output_dir.as_deref(),
+                    &req.advanced.output_suffix,
+                    "mp4",
+                );
+            }
         }
 
         let temp_path = build_temp_path(&final_output_path, "vid");
         let pass_log_prefix = temp_path.with_extension("pass");
         let is_vaapi = plan.encoder_selection.video_encoder.vendor() == HwVendor::Vaapi;
-        let vf = build_video_filter(&plan, is_vaapi);
+        let vf = build_video_filter(&plan, is_vaapi, req.media);
         let active_total_passes = plan.encoder_selection.passes;
 
         let mut common_in = vec![
             "-y".to_string(),
             "-hide_banner".to_string(),
+            "-loglevel".to_string(),
+            "error".to_string(),
             "-nostats".to_string(),
             "-progress".to_string(),
             "pipe:1".to_string(),
@@ -533,7 +623,13 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
         if let Some(ref filter) = vf {
             common_in.extend(["-vf".to_string(), filter.clone()]);
         }
-        if plan.fps > 0 {
+        let should_cap_fps = plan.fps > 0
+            && req
+                .media
+                .fps
+                .map(|sf| (plan.fps as f64) < sf - 0.5)
+                .unwrap_or(false);
+        if should_cap_fps {
             common_in.extend(["-r".to_string(), plan.fps.to_string()]);
         }
 
@@ -567,21 +663,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
             if r1.aborted {
                 cleanup_pass_logs(&pass_log_prefix);
                 safe_remove_file(&temp_path);
-                return VideoCompressResult {
-                    success: false,
-                    output_path: None,
-                    output_size_bytes: 0,
-                    under_target: false,
-                    attempt,
-                    encoder_used: plan.encoder_selection.video_encoder,
-                    encoder_reason: plan.encoder_selection.reason.clone(),
-                    compatibility_note: plan.encoder_selection.compatibility_note.clone(),
-                    plan,
-                    warning_message: None,
-                    error_message: Some("Cancelled".to_string()),
-                    ffmpeg_stderr: None,
-                    aborted: true,
-                };
+                return VideoCompressResult::aborted(plan, attempt);
             }
             if r1.code != 0 {
                 cleanup_pass_logs(&pass_log_prefix);
@@ -593,11 +675,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
             // Pass 2
             let mut p2 = common_in.clone();
             p2.extend(build_encoder_args(&plan, Some(2), &pass_log_prefix, false));
-            push_audio_args(&mut p2, &plan);
-            if plan.encoder_selection.container == "mp4" {
-                p2.extend(["-movflags".to_string(), "+faststart".to_string()]);
-            }
-            p2.push(temp_path.to_string_lossy().to_string());
+            append_output_args(&mut p2, &plan, req.media, &temp_path);
             let cb2 = make_progress_callback(
                 req.job_id.to_string(),
                 duration_sec,
@@ -619,11 +697,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
             // Single-pass hardware encode
             let mut sp = common_in.clone();
             sp.extend(build_encoder_args(&plan, None, &pass_log_prefix, use_cbr));
-            push_audio_args(&mut sp, &plan);
-            if plan.encoder_selection.container == "mp4" {
-                sp.extend(["-movflags".to_string(), "+faststart".to_string()]);
-            }
-            sp.push(temp_path.to_string_lossy().to_string());
+            append_output_args(&mut sp, &plan, req.media, &temp_path);
             let cb = make_progress_callback(
                 req.job_id.to_string(),
                 duration_sec,
@@ -647,21 +721,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
 
         if encode_res.aborted {
             safe_remove_file(&temp_path);
-            return VideoCompressResult {
-                success: false,
-                output_path: None,
-                output_size_bytes: 0,
-                under_target: false,
-                attempt,
-                encoder_used: plan.encoder_selection.video_encoder,
-                encoder_reason: plan.encoder_selection.reason.clone(),
-                compatibility_note: plan.encoder_selection.compatibility_note.clone(),
-                plan,
-                warning_message: None,
-                error_message: Some("Cancelled".to_string()),
-                ffmpeg_stderr: None,
-                aborted: true,
-            };
+            return VideoCompressResult::aborted(plan, attempt);
         }
 
         if encode_res.code != 0 {
@@ -669,15 +729,20 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
             last_stderr = last_stderr_lines(&encode_res.stderr, 12);
             // If GPU encoder failed, retry with libx264 CPU fallback
             if is_hw && attempt < MAX_VIDEO_ATTEMPTS {
-                plan.encoder_selection.video_encoder = EncoderId::Libx264;
-                plan.encoder_selection.backend = "cpu".to_string();
-                plan.encoder_selection.passes = 2;
-                plan.encoder_selection.preset = Some("faster".to_string());
-                plan.encoder_selection.fallback_used = true;
-                plan.encoder_selection.hw_vendor = None;
-                plan.encoder_selection.reason =
-                    "Hardware encoder failed — fell back to libx264 2-pass CPU encoding."
-                        .to_string();
+                let prev_container = plan.encoder_selection.container.clone();
+                fallback_to_cpu_x264(
+                    &mut plan,
+                    req.media,
+                    "Hardware encoder failed — fell back to libx264 2-pass CPU encoding.",
+                );
+                if prev_container != "mp4" {
+                    final_output_path = build_output_path(
+                        Path::new(req.input_path),
+                        req.advanced.output_dir.as_deref(),
+                        &req.advanced.output_suffix,
+                        "mp4",
+                    );
+                }
                 continue;
             }
             break;
@@ -692,21 +757,14 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
             }
             if let Err(err) = atomic_replace(&temp_path, &final_output_path) {
                 safe_remove_file(&temp_path);
-                return VideoCompressResult {
-                    success: false,
-                    output_path: None,
-                    output_size_bytes: size,
-                    under_target: false,
-                    attempt,
-                    encoder_used: plan.encoder_selection.video_encoder,
-                    encoder_reason: plan.encoder_selection.reason.clone(),
-                    compatibility_note: plan.encoder_selection.compatibility_note.clone(),
+                return VideoCompressResult::failed(
                     plan,
-                    warning_message: None,
-                    error_message: Some(format!("Failed to write output file: {err}")),
-                    ffmpeg_stderr: None,
-                    aborted: false,
-                };
+                    attempt,
+                    size,
+                    format!("Failed to write output file: {err}"),
+                    None,
+                    false,
+                );
             }
             if plan.low_quality_warning == Some(true) {
                 warning_message = Some(
@@ -714,21 +772,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
                         .to_string(),
                 );
             }
-            return VideoCompressResult {
-                success: true,
-                output_path: Some(final_output_path),
-                output_size_bytes: size,
-                under_target: true,
-                attempt,
-                encoder_used: plan.encoder_selection.video_encoder,
-                encoder_reason: plan.encoder_selection.reason.clone(),
-                compatibility_note: plan.encoder_selection.compatibility_note.clone(),
-                plan,
-                warning_message,
-                error_message: None,
-                ffmpeg_stderr: None,
-                aborted: false,
-            };
+            return VideoCompressResult::ok(plan, attempt, final_output_path, size, warning_message);
         }
 
         // Output >= target_bytes: tighten video bitrate and re-evaluate BPPF ladder for next retry
@@ -754,7 +798,7 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
         plan.fps = fps;
         plan.bppf = bppf;
         plan.low_quality_warning = low_q.then_some(true);
-        plan.scale_filter = if w != src_w || h != src_h {
+        plan.scale_filter = if w != even_dim(src_w as f64) || h != even_dim(src_h as f64) {
             Some(format!("scale={w}:{h}:flags=lanczos"))
         } else {
             None
@@ -780,19 +824,12 @@ pub async fn compress_video(req: VideoCompressRequest<'_>) -> VideoCompressResul
         "Video compression failed.".to_string()
     };
 
-    VideoCompressResult {
-        success: false,
-        output_path: None,
-        output_size_bytes: last_size,
-        under_target: false,
-        attempt,
-        encoder_used: plan.encoder_selection.video_encoder,
-        encoder_reason: plan.encoder_selection.reason.clone(),
-        compatibility_note: plan.encoder_selection.compatibility_note.clone(),
+    VideoCompressResult::failed(
         plan,
-        warning_message: None,
-        error_message: Some(err_msg),
-        ffmpeg_stderr: (!last_stderr.is_empty()).then_some(last_stderr),
-        aborted: false,
-    }
+        attempt,
+        last_size,
+        err_msg,
+        (!last_stderr.is_empty()).then_some(last_stderr),
+        false,
+    )
 }

@@ -99,7 +99,7 @@ pub fn pick_resolution_and_fps(
         .max(1.0) as u32;
 
     let mut heights: Vec<u32> = Vec::new();
-    for h in [capped_h, 1080, 720, 540, 480, 360] {
+    for h in [capped_h, 1080, 900, 720, 600, 540, 480, 360] {
         let h_even = even_dim(h as f64);
         if h_even <= even_dim(capped_h as f64) && !heights.contains(&h_even) {
             heights.push(h_even);
@@ -211,6 +211,7 @@ pub fn compute_compression_plan(input: &PlanInput<'_>) -> CompressionPlan {
             scale_filter: None,
             low_quality_warning: None,
             skip_reason,
+            audio_copy: None,
             warnings,
         };
     }
@@ -238,15 +239,18 @@ pub fn compute_compression_plan(input: &PlanInput<'_>) -> CompressionPlan {
     };
 
     let duration_sec = media.duration_sec.unwrap_or(10.0).max(0.1);
-    let margin = if encoder_selection.backend == "hardware" {
-        0.94
-    } else {
-        0.965
-    };
+    let is_hw = encoder_selection.backend == "hardware";
+    let margin = if is_hw { 0.94 } else { 0.982 };
     let safe_target_bytes = ((target_bytes as f64) * margin).floor() as u64;
-    let mux_overhead = (duration_sec * 4000.0).floor() as u64;
-    let pct_overhead = ((target_bytes as f64) * 0.015).floor() as u64;
-    let container_overhead_bytes = (64 * 1024).max(mux_overhead).max(pct_overhead);
+    let container_overhead_bytes = if is_hw {
+        let mux_overhead = (duration_sec * 4000.0).floor() as u64;
+        let pct_overhead = ((target_bytes as f64) * 0.015).floor() as u64;
+        (64 * 1024).max(mux_overhead).max(pct_overhead)
+    } else {
+        let mux_overhead = (duration_sec * 2500.0).floor() as u64;
+        let pct_overhead = ((target_bytes as f64) * 0.008).floor() as u64;
+        (48 * 1024).max(mux_overhead).max(pct_overhead)
+    };
 
     let total_bits = safe_target_bytes.saturating_sub(container_overhead_bytes) as f64 * 8.0;
     let total_bps = total_bits / duration_sec;
@@ -260,31 +264,117 @@ pub fn compute_compression_plan(input: &PlanInput<'_>) -> CompressionPlan {
         input.advanced.max_audio_kbps,
     );
 
-    let video_kbps = ((total_bps - (audio_kbps as f64) * 1000.0) / 1000.0)
+    let codec_matches_target = match encoder_selection.audio_encoder {
+        AudioEncoderId::Aac => media
+            .audio_codec
+            .as_deref()
+            .map(|c| c.eq_ignore_ascii_case("aac"))
+            .unwrap_or(false),
+        AudioEncoderId::Libopus => media
+            .audio_codec
+            .as_deref()
+            .map(|c| c.eq_ignore_ascii_case("opus"))
+            .unwrap_or(false),
+        _ => false,
+    };
+    let can_copy_audio = media.has_audio == Some(true)
+        && audio_kbps > 0
+        && encoder_selection.audio_encoder != AudioEncoderId::None
+        && input.advanced.max_audio_kbps != Some(0)
+        && codec_matches_target
+        && media
+            .audio_bitrate_kbps
+            .map(|br| br > 0 && br <= audio_kbps)
+            .unwrap_or(false)
+        && media.audio_channels.unwrap_or(2) <= audio_channels as u32;
+    let audio_copy = can_copy_audio.then_some(true);
+    let effective_audio_kbps = if can_copy_audio {
+        media.audio_bitrate_kbps.unwrap_or(audio_kbps)
+    } else {
+        audio_kbps
+    };
+
+    let budget_video_kbps = ((total_bps - (effective_audio_kbps as f64) * 1000.0) / 1000.0)
         .floor()
         .max(32.0) as u64;
 
-    let min_viable = if encoder_selection.video_encoder.codec_family() == ConcreteCodecFamily::Av1 {
+    let target_family = encoder_selection.video_encoder.codec_family();
+    let min_viable = if target_family == ConcreteCodecFamily::Av1 {
         MIN_VIABLE_VIDEO_KBPS_AV1
     } else {
         MIN_VIABLE_VIDEO_KBPS_H264
     };
+
+    let src_w = media.width.unwrap_or(1280).max(2);
+    let src_h = media.height.unwrap_or(720).max(2);
+    let src_fps = media.fps.unwrap_or(30.0).max(1.0);
+    let effective_fps = src_fps.clamp(1.0, 240.0);
+
+    let max_useful_bppf = match target_family {
+        ConcreteCodecFamily::H264 => 0.24,
+        ConcreteCodecFamily::Hevc => 0.16,
+        ConcreteCodecFamily::Vp9 => 0.15,
+        ConcreteCodecFamily::Av1 => 0.13,
+    };
+    let bppf_cap_kbps = ((src_w as f64 * src_h as f64 * effective_fps * max_useful_bppf) / 1000.0)
+        .ceil()
+        .max(1500.0) as u64;
+
+    let mut video_kbps = budget_video_kbps.min(bppf_cap_kbps).max(32);
+    if let Some(src_total_kbps) = media.bitrate_kbps.filter(|&b| b > 0) {
+        let src_vid_kbps = src_total_kbps.saturating_sub(media.audio_bitrate_kbps.unwrap_or(0));
+        let is_compressed_delivery = media
+            .video_codec
+            .as_deref()
+            .map(|c| {
+                matches!(
+                    c.to_ascii_lowercase().as_str(),
+                    "h264" | "hevc" | "h265" | "av1" | "vp9" | "vp8" | "mpeg4" | "mpeg2video"
+                )
+            })
+            .unwrap_or(false);
+        if src_vid_kbps >= 200 && is_compressed_delivery {
+            let src_is_h264 = media
+                .video_codec
+                .as_deref()
+                .map(|c| c.eq_ignore_ascii_case("h264"))
+                .unwrap_or(false);
+            let factor = match target_family {
+                ConcreteCodecFamily::H264 => 1.10,
+                ConcreteCodecFamily::Hevc | ConcreteCodecFamily::Vp9 => {
+                    if src_is_h264 {
+                        0.85
+                    } else {
+                        1.05
+                    }
+                }
+                ConcreteCodecFamily::Av1 => {
+                    if src_is_h264 {
+                        0.75
+                    } else {
+                        1.00
+                    }
+                }
+            };
+            let src_cap_kbps = ((src_vid_kbps as f64) * factor)
+                .ceil()
+                .max(min_viable as f64) as u64;
+            video_kbps = video_kbps.min(src_cap_kbps).max(32);
+        }
+    }
+
     if video_kbps < min_viable {
         warnings.push(
             "Target too small for duration — extreme compression or trim recommended.".to_string(),
         );
     }
 
-    let src_w = media.width.unwrap_or(1280).max(2);
-    let src_h = media.height.unwrap_or(720).max(2);
-    let src_fps = media.fps.unwrap_or(30.0).max(1.0);
-
     let (width, height, fps, bppf, low_quality) = pick_resolution_and_fps(
         src_w,
         src_h,
         src_fps,
         video_kbps,
-        encoder_selection.video_encoder.codec_family(),
+        target_family,
         input.advanced.max_height,
         input.advanced.max_fps,
     );
@@ -307,7 +397,7 @@ pub fn compute_compression_plan(input: &PlanInput<'_>) -> CompressionPlan {
         safe_target_bytes,
         container_overhead_bytes,
         video_kbps,
-        audio_kbps,
+        audio_kbps: effective_audio_kbps,
         audio_channels,
         width,
         height,
@@ -317,6 +407,7 @@ pub fn compute_compression_plan(input: &PlanInput<'_>) -> CompressionPlan {
         scale_filter,
         low_quality_warning: if low_quality { Some(true) } else { None },
         skip_reason,
+        audio_copy,
         warnings,
     }
 }

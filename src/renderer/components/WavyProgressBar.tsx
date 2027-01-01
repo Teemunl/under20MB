@@ -4,7 +4,6 @@ interface WavyProgressBarProps {
   percent: number;
   indeterminate?: boolean;
   warning?: boolean;
-  paused?: boolean;
   label: string;
 }
 
@@ -29,15 +28,14 @@ function buildSineWavePath(totalWidth: number, wavelength: number, amplitude: nu
   return d;
 }
 
-export function WavyProgressBar({
+export const WavyProgressBar = React.memo(function WavyProgressBar({
   percent,
   indeterminate = false,
   warning = false,
-  paused = false,
   label,
 }: WavyProgressBarProps): React.ReactElement {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
-  const isFlat = paused || (!indeterminate && clamped >= 99.5);
+  const isFlat = !indeterminate && clamped >= 99.5;
   const wavelength = indeterminate ? 20 : 40;
   const amplitude = isFlat ? 0 : 3;
 
@@ -94,4 +92,4 @@ export function WavyProgressBar({
       )}
     </div>
   );
-}
+});

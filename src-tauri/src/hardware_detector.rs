@@ -3,7 +3,7 @@ use crate::types::{
     create_empty_encoders_map, ConcreteCodecFamily, CpuInfo, EncoderId, EncoderProbeResult,
     GpuInfo, GpuVendor, HardwareCapabilities, HwVendor, ALL_ENCODER_IDS,
 };
-use crate::utils::{null_sink, run_process};
+use crate::utils::{extend_strs, null_sink, run_process};
 use chrono::Utc;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,6 +18,7 @@ use sysinfo::System;
 pub const PROBE_SCHEMA_VERSION: &str = "1.0.0";
 pub const CACHE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const ENCODER_PROBE_TIMEOUT_MS: u64 = 3000;
+pub const DEFAULT_MAX_CONCURRENT_PROBES: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct CommandOutput {
@@ -93,7 +94,14 @@ impl CacheStore for FileCacheStore {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string_pretty(caps) {
-            let _ = std::fs::write(&self.file_path, format!("{json}\n"));
+            let tmp = crate::utils::build_temp_path(&self.file_path, "cache");
+            if std::fs::write(&tmp, format!("{json}\n")).is_ok() {
+                if crate::utils::atomic_replace(&tmp, &self.file_path).is_err() {
+                    crate::utils::safe_remove_file(&tmp);
+                }
+            } else {
+                crate::utils::safe_remove_file(&tmp);
+            }
         }
     }
 }
@@ -182,6 +190,7 @@ pub struct DetectOptions {
     pub bundled_bin_dir: Option<PathBuf>,
     pub force_redetect: bool,
     pub probe_timeout_ms: u64,
+    pub max_concurrent_probes: usize,
 }
 
 impl Default for DetectOptions {
@@ -196,6 +205,7 @@ impl Default for DetectOptions {
             bundled_bin_dir: None,
             force_redetect: false,
             probe_timeout_ms: ENCODER_PROBE_TIMEOUT_MS,
+            max_concurrent_probes: DEFAULT_MAX_CONCURRENT_PROBES,
         }
     }
 }
@@ -359,152 +369,75 @@ pub fn should_probe_on_platform(id: EncoderId, platform: &str, vaapi_node: Optio
 /// Strictly honors verified FFmpeg quirks:
 /// - AMF uses named strings ONLY (`-usage transcoding -quality quality -rc vbr_peak`), NEVER `hqcbr` or `high_quality`.
 pub fn build_probe_args(id: EncoderId, vaapi_node: Option<&str>) -> Vec<String> {
-    let s = |v: &str| v.to_string();
-    let mut args = vec![
-        s("-y"),
-        s("-hide_banner"),
-        s("-loglevel"),
-        s("error"),
-    ];
+    let mut args = Vec::new();
+    extend_strs(&mut args, &["-y", "-hide_banner", "-loglevel", "error"]);
 
     if id.vendor() == HwVendor::Vaapi {
         if let Some(node) = vaapi_node {
-            args.extend([s("-vaapi_device"), node.to_string()]);
+            extend_strs(&mut args, &["-vaapi_device", node]);
         }
     }
 
-    args.extend([
-        s("-f"),
-        s("lavfi"),
-        s("-i"),
-        s("color=c=black:s=256x256:r=30:d=0.04"),
-        s("-frames:v"),
-        s("1"),
-    ]);
+    extend_strs(
+        &mut args,
+        &["-f", "lavfi", "-i", "color=c=black:s=256x256:r=30:d=0.04", "-frames:v", "1"],
+    );
 
+    let enc = id.as_str();
     match id.vendor() {
-        HwVendor::Amd => {
-            args.extend([
-                s("-c:v"),
-                s(id.as_str()),
-                s("-usage"),
-                s("transcoding"),
-                s("-quality"),
-                s("quality"),
-                s("-rc"),
-                s("vbr_peak"),
-                s("-b:v"),
-                s("1000k"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
-        }
-        HwVendor::Nvidia => {
-            args.extend([
-                s("-c:v"),
-                s(id.as_str()),
-                s("-preset"),
-                s("p4"),
-                s("-rc"),
-                s("vbr"),
-                s("-b:v"),
-                s("1000k"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
-        }
-        HwVendor::Intel => {
-            args.extend([
-                s("-c:v"),
-                s(id.as_str()),
-                s("-preset"),
-                s("fast"),
-                s("-b:v"),
-                s("1000k"),
-                s("-pix_fmt"),
-                s("nv12"),
-            ]);
-        }
-        HwVendor::Apple => {
-            args.extend([
-                s("-c:v"),
-                s(id.as_str()),
-                s("-b:v"),
-                s("1000k"),
-                s("-allow_sw"),
-                s("0"),
-                s("-pix_fmt"),
-                s("yuv420p"),
-            ]);
-        }
-        HwVendor::Vaapi => {
-            args.extend([
-                s("-vf"),
-                s("format=nv12,hwupload"),
-                s("-c:v"),
-                s(id.as_str()),
-                s("-b:v"),
-                s("1000k"),
-            ]);
-        }
+        HwVendor::Amd => extend_strs(
+            &mut args,
+            &[
+                "-c:v", enc, "-usage", "transcoding", "-quality", "quality", "-rc", "vbr_peak",
+                "-b:v", "1000k", "-pix_fmt", "yuv420p",
+            ],
+        ),
+        HwVendor::Nvidia => extend_strs(
+            &mut args,
+            &[
+                "-c:v", enc, "-preset", "p4", "-rc", "vbr", "-b:v", "1000k", "-pix_fmt", "yuv420p",
+            ],
+        ),
+        HwVendor::Intel => extend_strs(
+            &mut args,
+            &["-c:v", enc, "-preset", "fast", "-b:v", "1000k", "-pix_fmt", "nv12"],
+        ),
+        HwVendor::Apple => extend_strs(
+            &mut args,
+            &["-c:v", enc, "-b:v", "1000k", "-allow_sw", "0", "-pix_fmt", "yuv420p"],
+        ),
+        HwVendor::Vaapi => extend_strs(
+            &mut args,
+            &["-vf", "format=nv12,hwupload", "-c:v", enc, "-b:v", "1000k"],
+        ),
         HwVendor::Cpu => match id {
-            EncoderId::Libx264 => {
-                args.extend([
-                    s("-c:v"),
-                    s("libx264"),
-                    s("-preset"),
-                    s("ultrafast"),
-                    s("-b:v"),
-                    s("1000k"),
-                    s("-pix_fmt"),
-                    s("yuv420p"),
-                ]);
-            }
-            EncoderId::Libx265 => {
-                args.extend([
-                    s("-c:v"),
-                    s("libx265"),
-                    s("-preset"),
-                    s("ultrafast"),
-                    s("-x265-params"),
-                    s("log-level=error"),
-                    s("-b:v"),
-                    s("1000k"),
-                    s("-pix_fmt"),
-                    s("yuv420p"),
-                ]);
-            }
-            EncoderId::Libsvtav1 => {
-                args.extend([
-                    s("-c:v"),
-                    s("libsvtav1"),
-                    s("-preset"),
-                    s("10"),
-                    s("-b:v"),
-                    s("1000k"),
-                    s("-pix_fmt"),
-                    s("yuv420p"),
-                ]);
-            }
-            EncoderId::LibvpxVp9 => {
-                args.extend([
-                    s("-c:v"),
-                    s("libvpx-vp9"),
-                    s("-deadline"),
-                    s("realtime"),
-                    s("-cpu-used"),
-                    s("8"),
-                    s("-b:v"),
-                    s("1000k"),
-                    s("-pix_fmt"),
-                    s("yuv420p"),
-                ]);
-            }
+            EncoderId::Libx264 => extend_strs(
+                &mut args,
+                &["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "1000k", "-pix_fmt", "yuv420p"],
+            ),
+            EncoderId::Libx265 => extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+                    "-b:v", "1000k", "-pix_fmt", "yuv420p",
+                ],
+            ),
+            EncoderId::Libsvtav1 => extend_strs(
+                &mut args,
+                &["-c:v", "libsvtav1", "-preset", "10", "-b:v", "1000k", "-pix_fmt", "yuv420p"],
+            ),
+            EncoderId::LibvpxVp9 => extend_strs(
+                &mut args,
+                &[
+                    "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v",
+                    "1000k", "-pix_fmt", "yuv420p",
+                ],
+            ),
             _ => {}
         },
     }
 
-    args.extend([s("-f"), s("null"), s(null_sink())]);
+    extend_strs(&mut args, &["-f", "null", null_sink()]);
     args
 }
 
@@ -578,14 +511,7 @@ fn summarize(
 
     let primary_gpu_name = if primary_vendor != HwVendor::Cpu {
         gpus.iter()
-            .find(|g| match (g.vendor, primary_vendor) {
-                (GpuVendor::Nvidia, HwVendor::Nvidia)
-                | (GpuVendor::Amd, HwVendor::Amd)
-                | (GpuVendor::Intel, HwVendor::Intel)
-                | (GpuVendor::Apple, HwVendor::Apple)
-                | (GpuVendor::Vaapi, HwVendor::Vaapi) => true,
-                _ => false,
-            })
+            .find(|g| g.vendor.matches_hw(primary_vendor))
             .map(|g| g.name.clone())
             .or_else(|| gpus.first().map(|g| g.name.clone()))
     } else {
@@ -759,12 +685,17 @@ pub async fn detect_hardware_capabilities(options: DetectOptions) -> HardwareCap
         }
 
         let timeout_ms = options.probe_timeout_ms;
+        let sem = Arc::new(tokio::sync::Semaphore::new(
+            options.max_concurrent_probes.max(1),
+        ));
         let mut handles = Vec::new();
         for id in to_probe {
             let runner_clone = Arc::clone(&runner);
+            let sem_clone = Arc::clone(&sem);
             let ff = ffmpeg_path.clone();
             let node = vaapi_render_node.clone();
             handles.push(tokio::spawn(async move {
+                let _permit = sem_clone.acquire_owned().await.ok();
                 let start = std::time::Instant::now();
                 let args = build_probe_args(id, node.as_deref());
                 let res = runner_clone.run(&ff, &args, Some(timeout_ms)).await;
